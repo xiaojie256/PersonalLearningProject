@@ -1,0 +1,14 @@
+[
+  {
+    "title": "学习计时器",
+    "description": "打开已经完成的学习计时页面",
+    "url": "/timer.html",
+    "accent": "blue"
+  },
+  {
+    "title": "知识记录",
+    "description": "存储面试题目、答案和富文本格式",
+    "url": "/knowledge.html",
+    "accent": "violet"
+  }
+]

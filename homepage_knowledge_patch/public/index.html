@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>个人实验主页</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body class="home-page">
+  <main class="shell">
+    <section class="hero glass-panel">
+      <p class="eyebrow">Personal Lab</p>
+      <h1>把学习、记录和复盘放在一个入口里</h1>
+      <p class="hero-subtitle">主页提供快捷跳转块。点击后会在新标签页打开对应 URL，适合放学习计时器、知识记录、项目文档等本地工具。</p>
+    </section>
+
+    <section class="section-head">
+      <div>
+        <p class="eyebrow">Shortcuts</p>
+        <h2>快捷入口</h2>
+      </div>
+      <a class="ghost-link" href="/knowledge.html" target="_blank" rel="noopener">进入知识记录 →</a>
+    </section>
+
+    <section id="shortcutGrid" class="shortcut-grid" aria-live="polite"></section>
+  </main>
+
+  <script src="/js/home.js" defer></script>
+</body>
+</html>

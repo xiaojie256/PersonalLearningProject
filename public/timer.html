@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>学习计时器</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <header class="app-top">
+    <a class="back-link" href="/">← 主页</a>
+    <nav class="nav-pills">
+      <a class="active" href="/timer.html">学习计时器</a>
+      <a href="/knowledge.html" target="_blank" rel="noopener">知识记录</a>
+    </nav>
+  </header>
+
+  <main class="timer-layout">
+    <section class="timer-card glass-panel">
+      <p class="eyebrow">Study Timer</p>
+      <h1>学习计时器</h1>
+      <p id="statusLine" class="status-line">正在读取状态...</p>
+      <div id="timerTime" class="timer-time">00:00:00</div>
+      <textarea id="activeNote" class="note-box" placeholder="记录本次学习内容，例如：1. 力扣每日一题\n1.1 并查集\n2. 项目优化"></textarea>
+      <div class="button-row">
+        <button id="startButton" class="primary-button" type="button">开始学习</button>
+        <button id="stopButton" class="danger-button" type="button">结束并保存</button>
+        <button id="saveNoteButton" class="secondary-button" type="button">暂存备注</button>
+      </div>
+    </section>
+
+    <section class="panel-grid">
+      <section class="stats-card glass-panel">
+        <div class="section-head" style="margin:0 0 8px">
+          <div>
+            <p class="eyebrow">Overview</p>
+            <h2>统计概览</h2>
+          </div>
+          <button id="refreshButton" class="secondary-button" type="button">刷新</button>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box"><strong id="todayStat">0h</strong><span>今日学习</span></div>
+          <div class="stat-box"><strong id="weekStat">0h</strong><span>本周学习</span></div>
+          <div class="stat-box"><strong id="totalStat">0h</strong><span>累计学习</span></div>
+          <div class="stat-box"><strong id="countStat">0</strong><span>记录数量</span></div>
+        </div>
+        <div id="chart" class="chart" aria-label="最近 14 天学习时长柱状图"></div>
+      </section>
+
+      <section class="records-card glass-panel">
+        <div class="section-head" style="margin:0">
+          <div>
+            <p class="eyebrow">Records</p>
+            <h2>学习记录</h2>
+          </div>
+        </div>
+        <div class="record-tools">
+          <input id="recordSearch" type="search" placeholder="搜索学习记录..." />
+          <input id="fromDate" type="date" />
+          <input id="toDate" type="date" />
+        </div>
+        <div id="recordList" class="record-list" aria-live="polite"></div>
+      </section>
+
+      <section class="calendar-card glass-panel">
+        <div class="section-head" style="margin:0">
+          <div>
+            <p class="eyebrow">Calendar</p>
+            <h2 id="calendarTitle">日历</h2>
+          </div>
+          <div class="actions">
+            <button id="prevMonth" class="secondary-button" type="button">上月</button>
+            <button id="nextMonth" class="secondary-button" type="button">下月</button>
+          </div>
+        </div>
+        <div id="calendarGrid" class="calendar-grid" aria-live="polite"></div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="editDialog" class="modal">
+    <form method="dialog" class="modal-inner">
+      <h2>编辑学习记录</h2>
+      <input id="editId" type="hidden" />
+      <label>开始时间<input id="editStart" type="datetime-local" /></label>
+      <label>结束时间<input id="editEnd" type="datetime-local" /></label>
+      <label>备注<textarea id="editNote"></textarea></label>
+      <div class="actions">
+        <button id="cancelEdit" class="secondary-button" value="cancel" type="submit">取消</button>
+        <button id="saveEdit" class="primary-button" value="default" type="button">保存修改</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/js/timer.js" defer></script>
+</body>
+</html>
