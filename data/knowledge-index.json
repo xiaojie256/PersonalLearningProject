@@ -1,4 +1,55 @@
 {
   "version": 1,
-  "records": []
+  "records": [
+    {
+      "id": "bea52668-32f6-4b86-877e-86964bd621ea",
+      "title": "String、StringBuilder、StringBuffer 的区别?",
+      "category": "未分类",
+      "tags": [],
+      "createdAt": "2026-07-10T16:38:53.508Z",
+      "updatedAt": "2026-07-10T16:38:53.508Z",
+      "excerpt": "String 是不可变的。 String s = \"abc\"; s = s + \"d\"; 这里不是修改原来的 \"abc\"，而是创建了新的字符串对象。 StringBuilder StringBuilder 是可变的，线程不安全，性能较高。 StringBuffer StringBuffer 也是可变的，但是线程安全，因",
+      "searchText": "string、stringbuilder、stringbuffer 的区别? 未分类   string 是不可变的。 string s = \"abc\"; s = s + \"d\"; 这里不是修改原来的 \"abc\"，而是创建了新的字符串对象。 stringbuilder stringbuilder 是可变的，线程不安全，性能较高。 stringbuffer stringbuffer 也是可变的，但是线程安全，因为很多方法加了 synchronized。"
+    },
+    {
+      "id": "5c2f03a4-8098-48f2-b4bb-6bedea36c6f2",
+      "title": "equals 和 hashCode 有什么关系?",
+      "category": "Java 基本语法",
+      "tags": [],
+      "createdAt": "2026-07-10T16:38:37.020Z",
+      "updatedAt": "2026-07-10T16:38:37.020Z",
+      "excerpt": "在 Java 中，如果重写了 equals，通常必须重写 hashCode。 如果两个对象 equals 相等，那么它们的 hashCode 必须相等。 如果两个对象的 hashCode 相等，它们的 equals 不一定相等。 如果两个对象的 hashCode 不相等，那么它们的 equals 一定不相等。",
+      "searchText": "equals 和 hashcode 有什么关系? java 基本语法   在 java 中，如果重写了 equals，通常必须重写 hashcode。 如果两个对象 equals 相等，那么它们的 hashcode 必须相等。 如果两个对象的 hashcode 相等，它们的 equals 不一定相等。 如果两个对象的 hashcode 不相等，那么它们的 equals 一定不相等。"
+    },
+    {
+      "id": "7b4ed2a9-1d04-40fd-9922-c78b9bc00eb9",
+      "title": "== 和 equals 的区别是什么?",
+      "category": "Java 基本语法",
+      "tags": [],
+      "createdAt": "2026-07-10T16:38:19.355Z",
+      "updatedAt": "2026-07-10T16:38:41.013Z",
+      "excerpt": "对于 == ，如果比较的是基本数据类型，则比较 值 ： 对于引用类型，比较的是 对象地址 。 equals 默认也是比较地址，因为它来自 Object： 但是很多类重写了 equals，比如 String、Integer，所以它们比较的是内容。",
+      "searchText": "== 和 equals 的区别是什么? java 基本语法   对于 == ，如果比较的是基本数据类型，则比较 值 ： 对于引用类型，比较的是 对象地址 。 equals 默认也是比较地址，因为它来自 object： 但是很多类重写了 equals，比如 string、integer，所以它们比较的是内容。"
+    },
+    {
+      "id": "f7b9fb20-f5b9-4012-a5e7-9a62a3d9f2ca",
+      "title": "自动装箱和拆箱是什么?",
+      "category": "Java 基本语法",
+      "tags": [],
+      "createdAt": "2026-07-10T16:37:55.994Z",
+      "updatedAt": "2026-07-10T16:37:55.994Z",
+      "excerpt": "自动装箱 ：基本数据类型自动转换成对应的包装类。 int a = 10; Integer b = a; // 自动装箱，等价于 Integer.valueOf(a) 自动拆箱 ：包装类自动转换成基本数据类型。 Integer a = 10; int b = a; // 自动拆箱，等价于 a.intValue() 常见对",
+      "searchText": "自动装箱和拆箱是什么? java 基本语法   自动装箱 ：基本数据类型自动转换成对应的包装类。 int a = 10; integer b = a; // 自动装箱，等价于 integer.valueof(a) 自动拆箱 ：包装类自动转换成基本数据类型。 integer a = 10; int b = a; // 自动拆箱，等价于 a.intvalue() 常见对应关系： int -> integer long -> long double -> double boolean -> boolean char -> character 额外注意点： integer a = null; int b = a; // nullpointerexception 因为拆箱时会调用： a.intvalue() 如果 a 是 null，就会空指针异常。"
+    },
+    {
+      "id": "79fac1eb-2ad2-48ce-8694-2199f90ff7db",
+      "title": "Java 的基本数据类型有哪些?",
+      "category": "Java 基本语法",
+      "tags": [],
+      "createdAt": "2026-07-10T16:17:11.750Z",
+      "updatedAt": "2026-07-10T16:17:11.750Z",
+      "excerpt": "byte short int long float double char boolean",
+      "searchText": "java 的基本数据类型有哪些? java 基本语法   byte short int long float double char boolean"
+    }
+  ]
 }

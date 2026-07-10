@@ -451,3 +451,44 @@ input, select {
 .rich-editor > :last-child {
   margin-bottom: 0;
 }
+
+/* Knowledge editor v2: category suggestions, table support, stable toolbar selection, and undo-friendly editing. */
+.rich-editor table {
+  width: 100%;
+  max-width: 100%;
+  margin: 0.9em 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.rich-editor th,
+.rich-editor td {
+  min-width: 72px;
+  border: 1px solid rgba(39, 39, 42, 0.16);
+  padding: 9px 10px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.rich-editor th {
+  background: rgba(79, 70, 229, 0.08);
+  font-weight: 900;
+  text-align: left;
+}
+
+.rich-editor tr:nth-child(even) td {
+  background: rgba(244, 244, 245, 0.42);
+}
+
+.rich-editor :where(table, thead, tbody, tfoot, tr, th, td) {
+  font-family: inherit;
+  color: inherit;
+}
+
+.toolbar button:active {
+  transform: translateY(1px);
+}

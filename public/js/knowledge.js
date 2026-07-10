@@ -3,6 +3,10 @@ const state = {
   searchTimer: null,
   titleCheckTimer: null,
   records: [],
+  categories: [],
+  activeEditor: null,
+  editorSelections: new WeakMap(),
+  editorHistories: new WeakMap(),
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -19,6 +23,7 @@ const elements = {
   titleInput: $("#titleInput"),
   titleHint: $("#titleHint"),
   categoryInput: $("#categoryInput"),
+  categoryDatalist: $("#categorySuggestions"),
   tagsInput: $("#tagsInput"),
   questionEditor: $("#questionEditor"),
   answerEditor: $("#answerEditor"),
@@ -26,10 +31,14 @@ const elements = {
 };
 
 const ALLOWED_TAGS = new Set([
-  "a", "b", "blockquote", "br", "code", "em", "h2", "h3", "i", "li", "ol", "p", "pre", "strong", "u", "ul",
+  "a", "blockquote", "br", "code", "em", "h2", "h3", "li", "ol", "p", "pre", "strong", "u", "ul",
+  "table", "thead", "tbody", "tfoot", "tr", "th", "td",
 ]);
-const BLOCK_TAGS = new Set(["blockquote", "h2", "h3", "li", "ol", "p", "pre", "ul"]);
+const BLOCK_TAGS = new Set(["blockquote", "h2", "h3", "li", "ol", "p", "pre", "ul", "table", "thead", "tbody", "tfoot", "tr"]);
+const TABLE_CELL_TAGS = new Set(["td", "th"]);
 const DANGEROUS_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "meta", "link"]);
+const MAX_HISTORY_STEPS = 80;
+
 const TAG_MAP = new Map([
   ["b", "strong"],
   ["i", "em"],
@@ -59,6 +68,10 @@ function escapeHtml(text) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function escapeAttribute(text) {
+  return escapeHtml(text).replace(/`/g, "&#96;");
 }
 
 function normalizeTagsInput(value) {
@@ -91,6 +104,15 @@ function appendCleanChildren(source, target) {
   });
 }
 
+function copyPositiveIntAttribute(source, target, name, max) {
+  const raw = source.getAttribute(name);
+  if (!raw) return;
+  const value = Number.parseInt(raw, 10);
+  if (Number.isInteger(value) && value > 1 && value <= max) {
+    target.setAttribute(name, String(value));
+  }
+}
+
 function cleanNode(node) {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent.replace(/\u00a0/g, " ");
@@ -102,7 +124,7 @@ function cleanNode(node) {
   const rawTag = node.tagName.toLowerCase();
   if (DANGEROUS_TAGS.has(rawTag)) return document.createDocumentFragment();
 
-  let tag = TAG_MAP.get(rawTag) || rawTag;
+  const tag = TAG_MAP.get(rawTag) || rawTag;
 
   if (rawTag === "span" || rawTag === "font" || rawTag === "center") {
     const fragment = document.createDocumentFragment();
@@ -127,9 +149,22 @@ function cleanNode(node) {
     }
   }
 
+  if (TABLE_CELL_TAGS.has(tag)) {
+    copyPositiveIntAttribute(node, element, "colspan", 20);
+    copyPositiveIntAttribute(node, element, "rowspan", 50);
+  }
+
   appendCleanChildren(node, element);
 
-  if (BLOCK_TAGS.has(tag) && !element.textContent.trim() && !element.querySelector("br,img")) {
+  if (tag === "table" && !element.querySelector("td,th")) {
+    return document.createDocumentFragment();
+  }
+
+  if (tag === "tr" && !element.querySelector("td,th")) {
+    return document.createDocumentFragment();
+  }
+
+  if (BLOCK_TAGS.has(tag) && !TABLE_CELL_TAGS.has(tag) && !element.textContent.trim() && !element.querySelector("br,td,th")) {
     return document.createDocumentFragment();
   }
 
@@ -154,10 +189,6 @@ function sanitizeRichHtml(inputHtml) {
   return html;
 }
 
-function normalizeEditor(editor) {
-  editor.innerHTML = sanitizeRichHtml(editor.innerHTML);
-}
-
 function setCaretToEnd(element) {
   element.focus();
   const range = document.createRange();
@@ -166,12 +197,130 @@ function setCaretToEnd(element) {
   const selection = window.getSelection();
   selection.removeAllRanges();
   selection.addRange(range);
+  saveSelection(element);
+}
+
+function initEditorHistory(editor) {
+  if (!editor) return;
+  const html = editor.innerHTML;
+  state.editorHistories.set(editor, {
+    undo: [html],
+    redo: [],
+    timer: null,
+    restoring: false,
+  });
+}
+
+function getEditorHistory(editor) {
+  if (!state.editorHistories.has(editor)) initEditorHistory(editor);
+  return state.editorHistories.get(editor);
+}
+
+function pushEditorHistory(editor) {
+  const history = getEditorHistory(editor);
+  if (!history || history.restoring) return;
+  const html = editor.innerHTML;
+  if (history.undo[history.undo.length - 1] === html) return;
+  history.undo.push(html);
+  if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
+  history.redo = [];
+}
+
+function scheduleEditorHistory(editor, delay = 360) {
+  const history = getEditorHistory(editor);
+  if (!history || history.restoring) return;
+  clearTimeout(history.timer);
+  history.timer = setTimeout(() => pushEditorHistory(editor), delay);
+}
+
+function flushEditorHistory(editor) {
+  const history = getEditorHistory(editor);
+  if (!history) return;
+  clearTimeout(history.timer);
+  pushEditorHistory(editor);
+}
+
+function restoreEditorHtml(editor, html) {
+  const history = getEditorHistory(editor);
+  history.restoring = true;
+  editor.innerHTML = html;
+  setCaretToEnd(editor);
+  history.restoring = false;
+}
+
+function undoEditor(editor) {
+  const history = getEditorHistory(editor);
+  if (!history) return;
+  clearTimeout(history.timer);
+
+  const currentHtml = editor.innerHTML;
+  if (history.undo[history.undo.length - 1] !== currentHtml) {
+    history.undo.push(currentHtml);
+    if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
+  }
+
+  if (history.undo.length <= 1) {
+    showToast("没有可撤销的编辑");
+    return;
+  }
+
+  const current = history.undo.pop();
+  history.redo.push(current);
+  restoreEditorHtml(editor, history.undo[history.undo.length - 1]);
+}
+
+function redoEditor(editor) {
+  const history = getEditorHistory(editor);
+  if (!history) return;
+  clearTimeout(history.timer);
+
+  if (!history.redo.length) {
+    showToast("没有可恢复的编辑");
+    return;
+  }
+
+  const next = history.redo.pop();
+  history.undo.push(next);
+  if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
+  restoreEditorHtml(editor, next);
+}
+
+function isRangeInsideEditor(range, editor) {
+  return Boolean(range && editor && editor.contains(range.startContainer) && editor.contains(range.endContainer));
+}
+
+function saveSelection(editor) {
+  const target = editor || state.activeEditor;
+  if (!target) return;
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return;
+  const range = selection.getRangeAt(0);
+  if (!isRangeInsideEditor(range, target)) return;
+  state.activeEditor = target;
+  state.editorSelections.set(target, range.cloneRange());
+}
+
+function restoreSelection(editor) {
+  const selection = window.getSelection();
+  if (!selection || !editor) return false;
+  const range = state.editorSelections.get(editor);
+  if (!isRangeInsideEditor(range, editor)) return false;
+  editor.focus();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
+function rememberActiveEditor(editor) {
+  state.activeEditor = editor;
+  saveSelection(editor);
 }
 
 function setTitleHint(message = "", tone = "") {
   if (!elements.titleHint) return;
   elements.titleHint.textContent = message;
   elements.titleHint.className = `field-hint ${tone}`.trim();
+  elements.titleInput.classList.toggle("warning", tone === "warning");
 }
 
 function setEditor(record) {
@@ -183,6 +332,11 @@ function setEditor(record) {
   elements.questionEditor.innerHTML = sanitizeRichHtml(record?.questionHtml || "");
   elements.answerEditor.innerHTML = sanitizeRichHtml(record?.answerHtml || "");
   elements.deleteButton.disabled = !state.currentId;
+  state.editorSelections = new WeakMap();
+  state.editorHistories = new WeakMap();
+  state.activeEditor = null;
+  initEditorHistory(elements.questionEditor);
+  initEditorHistory(elements.answerEditor);
   setTitleHint("");
   scheduleTitleCheck(0);
 }
@@ -192,13 +346,22 @@ function restoreSelectValue(select, value) {
   if (select.value !== value) select.value = "";
 }
 
+function renderCategorySuggestions(categories) {
+  state.categories = Array.isArray(categories) ? categories : [];
+  if (!elements.categoryDatalist) return;
+  elements.categoryDatalist.innerHTML = state.categories
+    .map(item => `<option value="${escapeAttribute(item)}"></option>`)
+    .join("");
+}
+
 function renderFilters(categories, tags) {
   const currentCategory = elements.categoryFilter.value;
   const currentTag = elements.tagFilter.value;
-  elements.categoryFilter.innerHTML = '<option value="">全部分类</option>' + categories.map(item => `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`).join("");
-  elements.tagFilter.innerHTML = '<option value="">全部标签</option>' + tags.map(item => `<option value="${escapeHtml(item)}">${escapeHtml(item)}</option>`).join("");
+  elements.categoryFilter.innerHTML = '<option value="">全部分类</option>' + categories.map(item => `<option value="${escapeAttribute(item)}">${escapeHtml(item)}</option>`).join("");
+  elements.tagFilter.innerHTML = '<option value="">全部标签</option>' + tags.map(item => `<option value="${escapeAttribute(item)}">${escapeHtml(item)}</option>`).join("");
   restoreSelectValue(elements.categoryFilter, currentCategory);
   restoreSelectValue(elements.tagFilter, currentTag);
+  renderCategorySuggestions(categories);
 }
 
 function renderRecordList(records, total) {
@@ -210,7 +373,7 @@ function renderRecordList(records, total) {
   elements.recordList.innerHTML = `
     <p class="result-count">共 ${total} 条</p>
     ${records.map(record => `
-      <button class="record-card ${record.id === state.currentId ? "active" : ""}" data-id="${escapeHtml(record.id)}" type="button">
+      <button class="record-card ${record.id === state.currentId ? "active" : ""}" data-id="${escapeAttribute(record.id)}" type="button">
         <strong>${escapeHtml(record.title)}</strong>
         <span>${escapeHtml(record.category || "未分类")}</span>
         <small>${escapeHtml((record.tags || []).join(" / "))}</small>
@@ -286,15 +449,12 @@ function scheduleTitleCheck(delay = 260) {
 }
 
 function buildPayload(allowDuplicateTitle = false) {
-  normalizeEditor(elements.questionEditor);
-  normalizeEditor(elements.answerEditor);
-
   return {
     title: elements.titleInput.value.trim(),
     category: elements.categoryInput.value.trim(),
     tags: normalizeTagsInput(elements.tagsInput.value),
-    questionHtml: elements.questionEditor.innerHTML.trim(),
-    answerHtml: elements.answerEditor.innerHTML.trim(),
+    questionHtml: sanitizeRichHtml(elements.questionEditor.innerHTML).trim(),
+    answerHtml: sanitizeRichHtml(elements.answerEditor.innerHTML).trim(),
     allowDuplicateTitle,
   };
 }
@@ -360,42 +520,152 @@ async function deleteRecord() {
   await loadRecords();
 }
 
+function insertHtmlAtSelection(target, html) {
+  restoreSelection(target);
+  target.focus();
+  document.execCommand("insertHTML", false, html);
+  requestAnimationFrame(() => {
+    saveSelection(target);
+    pushEditorHistory(target);
+  });
+}
+
+function getSelectionRangeInEditor(editor) {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!isRangeInsideEditor(range, editor)) return null;
+  return range;
+}
+
+function htmlForSelectedPlainText(text) {
+  const normalized = String(text || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+  if (!normalized) return "";
+  if (/\n\s*\n/.test(normalized)) return htmlFromPlainText(normalized);
+  return escapeHtml(normalized).replace(/\n/g, "<br>");
+}
+function clearSelectedFormat(target) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+
+  if (!range || range.collapsed) {
+    showToast("请先选中要清格式的内容");
+    return;
+  }
+
+  const selectedText = window.getSelection().toString();
+  const html = htmlForSelectedPlainText(selectedText);
+  if (!html) {
+    showToast("选中内容为空");
+    return;
+  }
+
+  insertHtmlAtSelection(target, html);
+  showToast("已清除选中内容格式");
+}
+
+function parseTableSize(raw) {
+  const value = String(raw || "").trim();
+  const match = value.match(/^(\d+)\s*[,，xX*×]\s*(\d+)$/) || value.match(/^(\d+)$/);
+  if (!match) return null;
+  const rows = Number.parseInt(match[1], 10);
+  const cols = Number.parseInt(match[2] || "3", 10);
+  if (!Number.isInteger(rows) || !Number.isInteger(cols)) return null;
+  return {
+    rows: Math.min(Math.max(rows, 1), 20),
+    cols: Math.min(Math.max(cols, 1), 10),
+  };
+}
+
+function buildTableHtml(rows, cols) {
+  const head = `<tr>${Array.from({ length: cols }, (_, index) => `<th>表头 ${index + 1}</th>`).join("")}</tr>`;
+  const bodyRows = Array.from({ length: Math.max(rows - 1, 1) }, () =>
+    `<tr>${Array.from({ length: cols }, () => "<td>内容</td>").join("")}</tr>`,
+  ).join("");
+  return `<table><thead>${head}</thead><tbody>${bodyRows}</tbody></table><p><br></p>`;
+}
+
+function insertTable(target) {
+  saveSelection(target);
+  const raw = prompt("请输入表格尺寸：行数,列数", "3,3");
+  if (raw === null) return;
+  const size = parseTableSize(raw);
+  if (!size) {
+    showToast("表格尺寸格式应类似：3,3");
+    return;
+  }
+  insertHtmlAtSelection(target, buildTableHtml(size.rows, size.cols));
+  showToast("已插入表格");
+}
+
+function createLink(target) {
+  saveSelection(target);
+  restoreSelection(target) || target.focus();
+  const selection = window.getSelection();
+  const selectedText = selection && selection.rangeCount ? selection.toString() : "";
+  const url = prompt("请输入链接 URL：");
+  if (!url) return;
+  if (!isSafeUrl(url)) {
+    showToast("链接格式不安全或不支持");
+    return;
+  }
+
+  restoreSelection(target) || target.focus();
+  const currentRange = getSelectionRangeInEditor(target);
+  const href = escapeAttribute(url.trim());
+  const linkText = selectedText.trim() ? htmlForSelectedPlainText(selectedText) : escapeHtml(url.trim());
+
+  if (!currentRange || currentRange.collapsed) {
+    insertHtmlAtSelection(target, `<a href="${href}" target="_blank" rel="noopener noreferrer">${linkText}</a>`);
+    return;
+  }
+
+  insertHtmlAtSelection(target, `<a href="${href}" target="_blank" rel="noopener noreferrer">${linkText}</a>`);
+}
+
 function runCommand(button) {
   const toolbar = button.closest(".toolbar");
   const target = document.getElementById(toolbar.dataset.target);
-  target.focus();
+  restoreSelection(target) || target.focus();
 
   const block = button.dataset.block;
   const command = button.dataset.command;
 
   if (command === "clearFormat") {
-    target.innerHTML = htmlFromPlainText(target.innerText || target.textContent || "");
-    setCaretToEnd(target);
-    showToast("已恢复为统一正文样式");
+    clearSelectedFormat(target);
+    return;
+  }
+
+  if (command === "insertTable") {
+    insertTable(target);
+    return;
+  }
+
+  if (command === "createLink") {
+    createLink(target);
     return;
   }
 
   if (block) {
     document.execCommand("formatBlock", false, block);
-    normalizeEditor(target);
-    setCaretToEnd(target);
-    return;
-  }
-
-  if (command === "createLink") {
-    const url = prompt("请输入链接 URL：");
-    if (url && isSafeUrl(url)) document.execCommand("createLink", false, url);
-    else if (url) showToast("链接格式不安全或不支持");
-    normalizeEditor(target);
+    requestAnimationFrame(() => {
+      saveSelection(target);
+      pushEditorHistory(target);
+    });
     return;
   }
 
   document.execCommand(command, false, null);
+  requestAnimationFrame(() => {
+    saveSelection(target);
+    pushEditorHistory(target);
+  });
 }
 
 function handlePaste(event) {
   const editor = event.currentTarget;
   event.preventDefault();
+  restoreSelection(editor) || editor.focus();
 
   const clipboard = event.clipboardData || window.clipboardData;
   const html = clipboard?.getData("text/html") || "";
@@ -403,12 +673,50 @@ function handlePaste(event) {
   const cleaned = html ? sanitizeRichHtml(html) : htmlFromPlainText(text);
 
   document.execCommand("insertHTML", false, cleaned || escapeHtml(text));
-  normalizeEditor(editor);
+  requestAnimationFrame(() => {
+    saveSelection(editor);
+    pushEditorHistory(editor);
+  });
+}
+
+function handleEditorKeydown(event) {
+  const editor = event.currentTarget;
+  const key = event.key.toLowerCase();
+  const modifier = event.ctrlKey || event.metaKey;
+
+  if (modifier && key === "z" && !event.shiftKey) {
+    event.preventDefault();
+    undoEditor(editor);
+    return;
+  }
+
+  if ((modifier && key === "y") || (modifier && event.shiftKey && key === "z")) {
+    event.preventDefault();
+    redoEditor(editor);
+  }
 }
 
 function bindEditor(editor) {
+  initEditorHistory(editor);
+  editor.addEventListener("focus", () => rememberActiveEditor(editor));
+  editor.addEventListener("mouseup", () => saveSelection(editor));
+  editor.addEventListener("keyup", () => saveSelection(editor));
+  editor.addEventListener("keydown", handleEditorKeydown);
+  editor.addEventListener("input", () => {
+    saveSelection(editor);
+    scheduleEditorHistory(editor);
+  });
   editor.addEventListener("paste", handlePaste);
-  editor.addEventListener("blur", () => normalizeEditor(editor));
+}
+
+function handleDocumentSelectionChange() {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return;
+  const range = selection.getRangeAt(0);
+  const editor = [elements.questionEditor, elements.answerEditor].find(item => isRangeInsideEditor(range, item));
+  if (!editor) return;
+  state.activeEditor = editor;
+  saveSelection(editor);
 }
 
 function bindEvents() {
@@ -432,7 +740,15 @@ function bindEvents() {
   elements.titleInput.addEventListener("input", () => scheduleTitleCheck());
   elements.titleInput.addEventListener("blur", () => scheduleTitleCheck(0));
 
-  document.querySelectorAll(".toolbar button").forEach(button => button.addEventListener("click", () => runCommand(button)));
+  document.querySelectorAll(".toolbar button").forEach((button) => {
+    button.addEventListener("mousedown", (event) => {
+      if (state.activeEditor) saveSelection(state.activeEditor);
+      event.preventDefault();
+    });
+    button.addEventListener("click", () => runCommand(button));
+  });
+
+  document.addEventListener("selectionchange", handleDocumentSelectionChange);
   [elements.questionEditor, elements.answerEditor].forEach(bindEditor);
 }
 

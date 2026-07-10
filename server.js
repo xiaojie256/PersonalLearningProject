@@ -235,7 +235,8 @@ function htmlToPlainText(html) {
   return decodeHtmlEntities(
     String(html || "")
       .replace(/<\s*br\s*\/?\s*>/gi, "\n")
-      .replace(/<\s*\/\s*(p|div|h[1-6]|li|blockquote|pre)\s*>/gi, "\n")
+      .replace(/<\s*\/\s*(p|div|h[1-6]|li|blockquote|pre|tr|table)\s*>/gi, "\n")
+      .replace(/<\s*\/\s*(td|th)\s*>/gi, " ")
       .replace(/<[^>]+>/g, " "),
   )
     .replace(/\s+/g, " ")
@@ -268,6 +269,10 @@ function cleanHtml(html) {
     .replace(/\s+on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(
       /\s+(style|class|id|data-[\w-]+|contenteditable|spellcheck|role|aria-[\w-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
+      "",
+    )
+    .replace(
+      /\s+(width|height|align|valign|border|cellspacing|cellpadding|bgcolor|dir|lang)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
       "",
     )
     .replace(/<\s*\/?\s*(span|font|center)\b[^>]*>/gi, "")
@@ -310,6 +315,13 @@ function cleanHtml(html) {
       "strong",
       "u",
       "ul",
+      "table",
+      "thead",
+      "tbody",
+      "tfoot",
+      "tr",
+      "th",
+      "td",
     ]);
     return allowed.has(String(tag).toLowerCase()) ? match : "";
   });
