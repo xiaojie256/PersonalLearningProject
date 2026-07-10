@@ -262,6 +262,7 @@ function cleanHtml(html) {
   });
 
   return value
+    .replace(/<pre(?:\s+data-indent="\d+")?>\s*(?:<code>\s*<\/code>)?\s*<\/pre>/gi, "")
     .replace(/<p>\s*<\/p>/gi, "")
     .replace(/(?:<br>\s*){3,}/gi, "<br><br>")
     .trim();

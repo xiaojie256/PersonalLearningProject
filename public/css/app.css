@@ -549,3 +549,59 @@ input, select {
 .rich-editor td::selection {
   background: rgba(79, 70, 229, 0.18);
 }
+
+/* Knowledge editor v7: quieter code exit line, hover-only table handle, and safer inline-code/indent states. */
+.rich-editor p[data-code-exit="true"] {
+  min-height: 1.15em;
+  margin: 0;
+  padding: 0;
+}
+
+.rich-editor p[data-code-exit="true"]::before {
+  content: "";
+}
+
+.rich-editor pre + p[data-code-exit="true"] {
+  margin-top: 0.18em;
+}
+
+.rich-editor .table-select-handle {
+  position: relative;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 140ms ease, transform 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.rich-editor .table-select-handle.is-visible,
+.rich-editor .table-select-handle:hover,
+.rich-editor .table-select-handle:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.rich-editor table:hover {
+  outline: 2px solid rgba(79, 70, 229, 0.12);
+  outline-offset: 2px;
+}
+
+.rich-editor code code {
+  padding: 0;
+  background: transparent;
+}
+
+.rich-editor {
+  position: relative;
+}
+
+.rich-editor .table-select-handle {
+  position: absolute;
+  margin: 0;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12);
+}
+
+.rich-editor .table-select-handle + table {
+  margin-top: 0.9em;
+}
