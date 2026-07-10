@@ -2,4 +2,4 @@
 Integer b = 100;
 System.out.println(a == b); // true</code></pre><p>但是：</p><pre><code>Integer a = 200;
 Integer b = 200;
-System.out.println(a == b); // false</code></pre><p>原因是：<br>Integer a = Integer.valueOf(100);<br>valueOf() 对小整数会复用缓存对象。(valueOf() 通常是 Java 包装类里的一个静态工厂方法,它的作用是：把一个值转换成对应的包装类对象)</p>
+System.out.println(a == b); // false</code></pre><p>原因是：</p><pre><code>Integer a = Integer.valueOf(100);</code></pre><p>valueOf() 对小整数会复用缓存对象。(valueOf() 通常是 Java 包装类里的一个静态工厂方法,它的作用是：把一个值转换成对应的包装类对象)</p>

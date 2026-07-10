@@ -605,3 +605,103 @@ input, select {
 .rich-editor .table-select-handle + table {
   margin-top: 0.9em;
 }
+
+
+/* Knowledge editor v10: focus-following side toolbar for long editors. */
+.focus-toolbar.toolbar {
+  position: fixed;
+  z-index: 80;
+  display: grid;
+  gap: 8px;
+  width: 92px;
+  max-height: calc(100vh - 88px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 18px 46px rgba(15, 23, 42, 0.16);
+  backdrop-filter: blur(18px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(8px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.focus-toolbar.toolbar.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.focus-toolbar.toolbar.is-dim {
+  opacity: 0.38;
+}
+
+.focus-toolbar-title {
+  padding: 4px 2px 2px;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 950;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: none;
+}
+
+.focus-toolbar-buttons {
+  display: grid;
+  gap: 7px;
+}
+
+.focus-toolbar.toolbar button {
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--text);
+  padding: 7px 6px;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1.15;
+  box-shadow: none;
+}
+
+.focus-toolbar.toolbar button:hover,
+.focus-toolbar.toolbar button:focus-visible {
+  border-color: rgba(79, 70, 229, 0.38);
+  background: rgba(79, 70, 229, 0.08);
+  outline: none;
+}
+
+@media (max-width: 1180px) {
+  .focus-toolbar.toolbar {
+    right: 12px;
+    left: auto !important;
+    width: 86px;
+  }
+}
+
+@media (max-width: 760px) {
+  .focus-toolbar.toolbar {
+    left: 12px !important;
+    right: 12px;
+    top: auto !important;
+    bottom: 12px;
+    width: auto;
+    max-height: 132px;
+  }
+
+  .focus-toolbar-buttons {
+    display: flex;
+    gap: 7px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .focus-toolbar.toolbar button {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 58px;
+  }
+}

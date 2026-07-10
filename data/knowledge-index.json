@@ -7,9 +7,9 @@
       "category": "Java 基本语法",
       "tags": [],
       "createdAt": "2026-07-10T17:43:35.361Z",
-      "updatedAt": "2026-07-10T17:43:35.361Z",
+      "updatedAt": "2026-07-10T18:11:36.793Z",
       "excerpt": "对比点 int Integer 类型 基本数据类型 引用类型，类 默认值 0 null 是否能为 null 不能 可以 存储内容 直接存数值 存对象引用，对象里包装了一个 int 值 用于泛型 不能直接用于泛型 可以用于泛型 性能 更高 相对较低，有对象开销 比较方式 用 == 比较值 通常用 .equals() 比较",
-      "searchText": "int 和 integer 的区别是什么? java 基本语法  // 在这里输入代码 对比点 int integer 类型 基本数据类型 引用类型，类 默认值 0 null 是否能为 null 不能 可以 存储内容 直接存数值 存对象引用，对象里包装了一个 int 值 用于泛型 不能直接用于泛型 可以用于泛型 性能 更高 相对较低，有对象开销 比较方式 用 == 比较值 通常用 .equals() 比较值 自动装箱和自动拆箱：java 会在 int 和 integer 之间自动转换。 对于integer，它的==比较的是两个引用是否指向同一个对象。 但需要注意的是integer 缓存问题，java 对部分 integer 值有缓存，通常是 -128 到 127。 integer a = 100; integer b = 100; system.out.println(a == b); // true 但是： integer a = 200; integer b = 200; system.out.println(a == b); // false 原因是： integer a = integer.valueof(100); valueof() 对小整数会复用缓存对象。(valueof() 通常是 java 包装类里的一个静态工厂方法,它的作用是：把一个值转换成对应的包装类对象)"
+      "searchText": "int 和 integer 的区别是什么? java 基本语法   对比点 int integer 类型 基本数据类型 引用类型，类 默认值 0 null 是否能为 null 不能 可以 存储内容 直接存数值 存对象引用，对象里包装了一个 int 值 用于泛型 不能直接用于泛型 可以用于泛型 性能 更高 相对较低，有对象开销 比较方式 用 == 比较值 通常用 .equals() 比较值 自动装箱和自动拆箱：java 会在 int 和 integer 之间自动转换。 对于integer，它的==比较的是两个引用是否指向同一个对象。 但需要注意的是integer 缓存问题，java 对部分 integer 值有缓存，通常是 -128 到 127。 integer a = 100; integer b = 100; system.out.println(a == b); // true 但是： integer a = 200; integer b = 200; system.out.println(a == b); // false 原因是： integer a = integer.valueof(100); valueof() 对小整数会复用缓存对象。(valueof() 通常是 java 包装类里的一个静态工厂方法,它的作用是：把一个值转换成对应的包装类对象)"
     },
     {
       "id": "c309815b-8bb8-4a1f-bb23-f76a7d2cdff4",

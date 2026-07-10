@@ -28,6 +28,7 @@ const elements = {
   tagsInput: $("#tagsInput"),
   questionEditor: $("#questionEditor"),
   answerEditor: $("#answerEditor"),
+  focusToolbar: $("#focusToolbar"),
   toast: $("#toast"),
 };
 
@@ -41,6 +42,20 @@ const INDENTABLE_TAGS = new Set(["p", "h2", "h3", "li", "pre", "table"]);
 const DANGEROUS_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "meta", "link"]);
 const MAX_HISTORY_STEPS = 200;
 const MAX_INDENT_LEVEL = 6;
+
+const FOCUS_TOOLBAR_BUTTONS = [
+  { command: "bold", html: "<b>B</b>", label: "加粗" },
+  { command: "insertUnorderedList", text: "列表" },
+  { command: "insertOrderedList", text: "编号" },
+  { command: "indent", text: "缩进+" },
+  { command: "outdent", text: "缩进-" },
+  { block: "h2", text: "标题" },
+  { command: "inlineCode", text: "行内代码" },
+  { command: "codeBlock", text: "代码块" },
+  { command: "createLink", text: "链接" },
+  { command: "insertTable", text: "表格" },
+  { command: "clearFormat", text: "清格式" },
+];
 
 const TAG_MAP = new Map([
   ["b", "strong"],
@@ -555,6 +570,89 @@ function restoreSelection(editor) {
 function rememberActiveEditor(editor) {
   state.activeEditor = editor;
   saveSelection(editor);
+  showFocusToolbar(editor);
+}
+
+
+function clampNumber(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function editorDisplayName(editor) {
+  if (editor === elements.questionEditor) return "题目工具";
+  if (editor === elements.answerEditor) return "答案工具";
+  return "正文工具";
+}
+
+function renderFocusToolbar() {
+  if (!elements.focusToolbar) return;
+  const buttons = FOCUS_TOOLBAR_BUTTONS.map((item) => {
+    const attrs = ["type=\"button\""];
+    if (item.command) attrs.push(`data-command=\"${escapeAttribute(item.command)}\"`);
+    if (item.block) attrs.push(`data-block=\"${escapeAttribute(item.block)}\"`);
+    const label = item.html || escapeHtml(item.text || item.label || "按钮");
+    const title = escapeAttribute(item.label || item.text || item.command || item.block || "工具");
+    return `<button ${attrs.join(" ")} title="${title}" aria-label="${title}">${label}</button>`;
+  }).join("");
+
+  elements.focusToolbar.innerHTML = `
+    <div class="focus-toolbar-title" data-editor-ui="true">正文工具</div>
+    <div class="focus-toolbar-buttons" data-editor-ui="true">${buttons}</div>
+  `;
+}
+
+function focusToolbarTitleElement() {
+  return elements.focusToolbar?.querySelector(".focus-toolbar-title") || null;
+}
+
+function hideFocusToolbar() {
+  if (!elements.focusToolbar) return;
+  elements.focusToolbar.classList.remove("is-visible");
+  elements.focusToolbar.setAttribute("aria-hidden", "true");
+}
+
+function scheduleFocusToolbarPosition() {
+  cancelAnimationFrame(scheduleFocusToolbarPosition.frame);
+  scheduleFocusToolbarPosition.frame = requestAnimationFrame(() => positionFocusToolbar());
+}
+
+function showFocusToolbar(editor = state.activeEditor) {
+  if (!elements.focusToolbar || !editor || !editor.classList?.contains("rich-editor")) return;
+  state.activeEditor = editor;
+  elements.focusToolbar.dataset.target = editor.id;
+  const title = focusToolbarTitleElement();
+  if (title) title.textContent = editorDisplayName(editor);
+  elements.focusToolbar.classList.add("is-visible");
+  elements.focusToolbar.setAttribute("aria-hidden", "false");
+  scheduleFocusToolbarPosition();
+}
+
+function positionFocusToolbar(editor = state.activeEditor) {
+  const panel = elements.focusToolbar;
+  if (!panel || !editor || !panel.classList.contains("is-visible")) return;
+
+  const rect = editor.getBoundingClientRect();
+  const panelWidth = panel.offsetWidth || 96;
+  const panelHeight = panel.offsetHeight || 360;
+  const gap = 12;
+  const margin = 12;
+
+  // 编辑器完全离开视口时，暂时降低存在感，避免遮挡其他区域；滚回编辑器时自动恢复。
+  panel.classList.toggle("is-dim", rect.bottom < 0 || rect.top > window.innerHeight);
+
+  let left = rect.right + gap;
+  if (left + panelWidth > window.innerWidth - margin) {
+    left = rect.left - panelWidth - gap;
+  }
+  if (left < margin) {
+    left = window.innerWidth - panelWidth - margin;
+  }
+
+  const preferredTop = clampNumber(rect.top + 20, 72, window.innerHeight - panelHeight - margin);
+  const top = Number.isFinite(preferredTop) ? preferredTop : 72;
+
+  panel.style.left = `${Math.max(margin, left)}px`;
+  panel.style.top = `${Math.max(margin, top)}px`;
 }
 
 function setTitleHint(message = "", tone = "") {
@@ -578,6 +676,7 @@ function setEditor(record) {
   state.editorSelections = new WeakMap();
   state.editorHistories = new WeakMap();
   state.activeEditor = null;
+  hideFocusToolbar();
   initEditorHistory(elements.questionEditor);
   initEditorHistory(elements.answerEditor);
   setTitleHint("");
@@ -1388,8 +1487,14 @@ function adjustIndent(target, delta) {
 
 function runCommand(button) {
   const toolbar = button.closest(".toolbar");
-  const target = document.getElementById(toolbar.dataset.target);
+  const targetId = toolbar?.dataset.target || "";
+  const target = (targetId ? document.getElementById(targetId) : null) || state.activeEditor;
+  if (!target || !target.classList?.contains("rich-editor")) {
+    showToast("请先把光标放到题目或答案输入框里");
+    return;
+  }
   restoreSelection(target) || target.focus();
+  showFocusToolbar(target);
 
   const block = button.dataset.block;
   const command = button.dataset.command;
@@ -1454,8 +1559,8 @@ function handleEditorKeydown(event) {
 function bindEditor(editor) {
   initEditorHistory(editor);
   editor.addEventListener("focus", () => rememberActiveEditor(editor));
-  editor.addEventListener("mouseup", () => saveSelection(editor));
-  editor.addEventListener("keyup", () => saveSelection(editor));
+  editor.addEventListener("mouseup", () => { saveSelection(editor); showFocusToolbar(editor); });
+  editor.addEventListener("keyup", () => { saveSelection(editor); showFocusToolbar(editor); });
   editor.addEventListener("keydown", handleEditorKeydown);
   editor.addEventListener("compositionstart", () => { state.isComposing = true; });
   editor.addEventListener("compositionend", () => {
@@ -1465,6 +1570,7 @@ function bindEditor(editor) {
   });
   editor.addEventListener("input", () => {
     saveSelection(editor);
+    showFocusToolbar(editor);
     if (!state.isComposing) pushEditorHistory(editor);
   });
   editor.addEventListener("paste", handlePaste);
@@ -1478,6 +1584,7 @@ function handleDocumentSelectionChange() {
   if (!editor) return;
   state.activeEditor = editor;
   saveSelection(editor);
+  showFocusToolbar(editor);
 }
 
 function positionTableHandle(handle, table) {
@@ -1517,6 +1624,8 @@ function handleEditorBlankClick(editor, event) {
 }
 
 function bindEvents() {
+  renderFocusToolbar();
+
   elements.newButton.addEventListener("click", () => setEditor(null));
   elements.saveButton.addEventListener("click", () => saveRecord());
   elements.deleteButton.addEventListener("click", deleteRecord);
@@ -1540,8 +1649,9 @@ function bindEvents() {
   document.querySelectorAll(".toolbar button").forEach((button) => {
     button.addEventListener("mousedown", (event) => {
       const toolbar = button.closest(".toolbar");
-      const target = toolbar ? document.getElementById(toolbar.dataset.target) : state.activeEditor;
-      if (target) saveSelection(target);
+      const targetId = toolbar?.dataset.target || "";
+      const target = (targetId ? document.getElementById(targetId) : null) || state.activeEditor;
+      if (target) { saveSelection(target); showFocusToolbar(target); }
       event.preventDefault();
     });
     button.addEventListener("click", () => runCommand(button));
@@ -1580,6 +1690,13 @@ function bindEvents() {
   });
 
   document.addEventListener("selectionchange", handleDocumentSelectionChange);
+  document.addEventListener("focusin", (event) => {
+    const editor = event.target.closest?.(".rich-editor");
+    if (editor) showFocusToolbar(editor);
+    else if (!event.target.closest?.(".focus-toolbar") && !event.target.closest?.(".toolbar")) hideFocusToolbar();
+  });
+  window.addEventListener("resize", scheduleFocusToolbarPosition);
+  window.addEventListener("scroll", scheduleFocusToolbarPosition, true);
   [elements.questionEditor, elements.answerEditor].forEach(bindEditor);
 }
 
