@@ -7,6 +7,7 @@ const state = {
   activeEditor: null,
   editorSelections: new WeakMap(),
   editorHistories: new WeakMap(),
+  isComposing: false,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -38,7 +39,8 @@ const BLOCK_TAGS = new Set(["blockquote", "h2", "h3", "li", "ol", "p", "pre", "u
 const TABLE_CELL_TAGS = new Set(["td", "th"]);
 const INDENTABLE_TAGS = new Set(["p", "h2", "h3", "li", "pre", "table"]);
 const DANGEROUS_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "meta", "link"]);
-const MAX_HISTORY_STEPS = 80;
+const MAX_HISTORY_STEPS = 200;
+const MAX_INDENT_LEVEL = 6;
 
 const TAG_MAP = new Map([
   ["b", "strong"],
@@ -89,13 +91,71 @@ function isSafeUrl(url) {
   return /^(https?:|mailto:|\/|#)/i.test(value) && !/^\s*javascript:/i.test(value);
 }
 
+function normalizeNewlines(text) {
+  return String(text || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+}
+
+function trimOuterBlankLines(text) {
+  return normalizeNewlines(text).replace(/^\n+/, "").replace(/\n+$/, "");
+}
+
 function htmlFromPlainText(text) {
-  const normalized = String(text || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n").trim();
+  const normalized = normalizeNewlines(text).trim();
   if (!normalized) return "";
   return normalized
     .split(/\n{2,}/)
     .map(block => `<p>${escapeHtml(block.trim()).replace(/\n/g, "<br>")}</p>`)
     .join("");
+}
+
+function isEditorUi(node) {
+  return Boolean(node?.nodeType === Node.ELEMENT_NODE && node.getAttribute("data-editor-ui") === "true");
+}
+
+function appendTextWithBreaks(node, parts) {
+  if (isEditorUi(node)) return;
+  if (node.nodeType === Node.TEXT_NODE) {
+    parts.push(node.textContent || "");
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+  const tag = node.tagName.toLowerCase();
+  if (tag === "br") {
+    parts.push("\n");
+    return;
+  }
+  if (tag === "tr") {
+    const cells = Array.from(node.children).filter(child => ["td", "th"].includes(child.tagName.toLowerCase()));
+    cells.forEach((cell, index) => {
+      if (index) parts.push("\t");
+      appendTextWithBreaks(cell, parts);
+    });
+    parts.push("\n");
+    return;
+  }
+
+  Array.from(node.childNodes).forEach(child => appendTextWithBreaks(child, parts));
+
+  if (["p", "h2", "h3", "li", "blockquote", "pre", "table", "ul", "ol"].includes(tag)) {
+    const last = parts[parts.length - 1] || "";
+    if (!last.endsWith("\n")) parts.push("\n");
+  }
+}
+
+function extractPlainText(node) {
+  const parts = [];
+  appendTextWithBreaks(node, parts);
+  return normalizeNewlines(parts.join(""))
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function extractCodeText(node) {
+  const parts = [];
+  appendTextWithBreaks(node, parts);
+  return trimOuterBlankLines(parts.join("")).replace(/\n{3,}/g, "\n\n") || "// 在这里输入代码";
 }
 
 function appendCleanChildren(source, target) {
@@ -114,13 +174,20 @@ function copyPositiveIntAttribute(source, target, name, max) {
   }
 }
 
+function copyIndentAttribute(source, target) {
+  const indent = Number.parseInt(source.getAttribute("data-indent") || "0", 10);
+  if (Number.isInteger(indent) && indent > 0) {
+    target.setAttribute("data-indent", String(Math.min(indent, MAX_INDENT_LEVEL)));
+  }
+}
+
 function cleanNode(node) {
   if (node.nodeType === Node.TEXT_NODE) {
-    const text = node.textContent.replace(/\u00a0/g, " ");
-    return document.createTextNode(text);
+    return document.createTextNode(node.textContent.replace(/\u00a0/g, " "));
   }
 
   if (node.nodeType !== Node.ELEMENT_NODE) return null;
+  if (isEditorUi(node)) return document.createDocumentFragment();
 
   const rawTag = node.tagName.toLowerCase();
   if (DANGEROUS_TAGS.has(rawTag)) return document.createDocumentFragment();
@@ -139,6 +206,21 @@ function cleanNode(node) {
     return fragment;
   }
 
+  if (tag === "pre") {
+    const pre = document.createElement("pre");
+    copyIndentAttribute(node, pre);
+    const code = document.createElement("code");
+    code.textContent = extractCodeText(node);
+    pre.appendChild(code);
+    return pre;
+  }
+
+  if (tag === "code") {
+    const code = document.createElement("code");
+    code.textContent = normalizeNewlines(node.textContent || "").replace(/\n+/g, " ").trim() || "代码";
+    return code;
+  }
+
   const element = document.createElement(tag);
 
   if (tag === "a") {
@@ -155,23 +237,12 @@ function cleanNode(node) {
     copyPositiveIntAttribute(node, element, "rowspan", 50);
   }
 
-  if (INDENTABLE_TAGS.has(tag)) {
-    const indent = Number.parseInt(node.getAttribute("data-indent") || "0", 10);
-    if (Number.isInteger(indent) && indent > 0) {
-      element.setAttribute("data-indent", String(Math.min(indent, 6)));
-    }
-  }
+  if (INDENTABLE_TAGS.has(tag)) copyIndentAttribute(node, element);
 
   appendCleanChildren(node, element);
 
-  if (tag === "table" && !element.querySelector("td,th")) {
-    return document.createDocumentFragment();
-  }
-
-  if (tag === "tr" && !element.querySelector("td,th")) {
-    return document.createDocumentFragment();
-  }
-
+  if (tag === "table" && !element.querySelector("td,th")) return document.createDocumentFragment();
+  if (tag === "tr" && !element.querySelector("td,th")) return document.createDocumentFragment();
   if (BLOCK_TAGS.has(tag) && !TABLE_CELL_TAGS.has(tag) && !element.textContent.trim() && !element.querySelector("br,td,th")) {
     return document.createDocumentFragment();
   }
@@ -188,6 +259,8 @@ function sanitizeRichHtml(inputHtml) {
   const output = document.createElement("div");
   appendCleanChildren(doc.body, output);
 
+  repairContainer(output);
+
   let html = output.innerHTML
     .replace(/<p>\s*<\/p>/gi, "")
     .replace(/(?:<br>\s*){3,}/gi, "<br><br>")
@@ -195,6 +268,57 @@ function sanitizeRichHtml(inputHtml) {
 
   if (!html || html === "<br>") return "";
   return html;
+}
+
+function removeEditorUi(editor) {
+  editor.querySelectorAll('[data-editor-ui="true"]').forEach(node => node.remove());
+}
+
+function getEditorSnapshot(editor) {
+  const clone = editor.cloneNode(true);
+  clone.querySelectorAll('[data-editor-ui="true"]').forEach(node => node.remove());
+  return sanitizeRichHtml(clone.innerHTML).trim();
+}
+
+function repairContainer(container) {
+  container.querySelectorAll('[data-editor-ui="true"]').forEach(node => node.remove());
+
+  container.querySelectorAll("pre").forEach((pre) => {
+    const text = extractCodeText(pre);
+    const code = document.createElement("code");
+    code.textContent = text;
+    pre.replaceChildren(code);
+  });
+
+  container.querySelectorAll("table").forEach((table) => {
+    if (!table.querySelector("td,th")) table.remove();
+  });
+
+  container.querySelectorAll("p,h2,h3,li").forEach((block) => {
+    if (!block.textContent.trim() && !block.querySelector("br,table")) block.remove();
+  });
+
+  container.normalize();
+}
+
+function refreshTableHandles(editor) {
+  if (!editor) return;
+  editor.querySelectorAll('[data-editor-ui="true"]').forEach(node => node.remove());
+  editor.querySelectorAll("table").forEach((table, index) => {
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "table-select-handle";
+    handle.contentEditable = "false";
+    handle.setAttribute("data-editor-ui", "true");
+    handle.setAttribute("aria-label", `选中第 ${index + 1} 个表格`);
+    handle.title = "选中这个表格";
+    handle.textContent = "↕ 选中表格";
+    table.before(handle);
+  });
+}
+
+function refreshEditorUi(editor) {
+  refreshTableHandles(editor);
 }
 
 function setCaretToEnd(element) {
@@ -210,11 +334,10 @@ function setCaretToEnd(element) {
 
 function initEditorHistory(editor) {
   if (!editor) return;
-  const html = editor.innerHTML;
+  const html = getEditorSnapshot(editor);
   state.editorHistories.set(editor, {
     undo: [html],
     redo: [],
-    timer: null,
     restoring: false,
   });
 }
@@ -227,31 +350,22 @@ function getEditorHistory(editor) {
 function pushEditorHistory(editor) {
   const history = getEditorHistory(editor);
   if (!history || history.restoring) return;
-  const html = editor.innerHTML;
+  const html = getEditorSnapshot(editor);
   if (history.undo[history.undo.length - 1] === html) return;
   history.undo.push(html);
   if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
   history.redo = [];
 }
 
-function scheduleEditorHistory(editor, delay = 360) {
-  const history = getEditorHistory(editor);
-  if (!history || history.restoring) return;
-  clearTimeout(history.timer);
-  history.timer = setTimeout(() => pushEditorHistory(editor), delay);
-}
-
 function flushEditorHistory(editor) {
-  const history = getEditorHistory(editor);
-  if (!history) return;
-  clearTimeout(history.timer);
   pushEditorHistory(editor);
 }
 
 function restoreEditorHtml(editor, html) {
   const history = getEditorHistory(editor);
   history.restoring = true;
-  editor.innerHTML = html;
+  editor.innerHTML = sanitizeRichHtml(html);
+  refreshEditorUi(editor);
   setCaretToEnd(editor);
   history.restoring = false;
 }
@@ -259,9 +373,8 @@ function restoreEditorHtml(editor, html) {
 function undoEditor(editor) {
   const history = getEditorHistory(editor);
   if (!history) return;
-  clearTimeout(history.timer);
 
-  const currentHtml = editor.innerHTML;
+  const currentHtml = getEditorSnapshot(editor);
   if (history.undo[history.undo.length - 1] !== currentHtml) {
     history.undo.push(currentHtml);
     if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
@@ -280,7 +393,6 @@ function undoEditor(editor) {
 function redoEditor(editor) {
   const history = getEditorHistory(editor);
   if (!history) return;
-  clearTimeout(history.timer);
 
   if (!history.redo.length) {
     showToast("没有可恢复的编辑");
@@ -339,6 +451,8 @@ function setEditor(record) {
   elements.tagsInput.value = (record?.tags || []).join(", ");
   elements.questionEditor.innerHTML = sanitizeRichHtml(record?.questionHtml || "");
   elements.answerEditor.innerHTML = sanitizeRichHtml(record?.answerHtml || "");
+  refreshEditorUi(elements.questionEditor);
+  refreshEditorUi(elements.answerEditor);
   elements.deleteButton.disabled = !state.currentId;
   state.editorSelections = new WeakMap();
   state.editorHistories = new WeakMap();
@@ -439,16 +553,11 @@ async function refreshTitleHint() {
   }
 
   const localDuplicate = state.records.find(record => record.id !== state.currentId && normalizeTitleKey(record.title) === normalizeTitleKey(title));
-  if (localDuplicate) {
-    setTitleHint(`标题可能重复：${localDuplicate.title}`, "warning");
-  }
+  if (localDuplicate) setTitleHint(`标题可能重复：${localDuplicate.title}`, "warning");
 
   const result = await checkDuplicateTitle(title);
-  if (result.duplicate) {
-    setTitleHint(`标题已存在：${result.record.title}`, "warning");
-  } else if (!result.error) {
-    setTitleHint("标题可用", "ok");
-  }
+  if (result.duplicate) setTitleHint(`标题已存在：${result.record.title}`, "warning");
+  else if (!result.error) setTitleHint("标题可用", "ok");
 }
 
 function scheduleTitleCheck(delay = 260) {
@@ -461,8 +570,8 @@ function buildPayload(allowDuplicateTitle = false) {
     title: elements.titleInput.value.trim(),
     category: elements.categoryInput.value.trim(),
     tags: normalizeTagsInput(elements.tagsInput.value),
-    questionHtml: sanitizeRichHtml(elements.questionEditor.innerHTML).trim(),
-    answerHtml: sanitizeRichHtml(elements.answerEditor.innerHTML).trim(),
+    questionHtml: getEditorSnapshot(elements.questionEditor),
+    answerHtml: getEditorSnapshot(elements.answerEditor),
     allowDuplicateTitle,
   };
 }
@@ -544,7 +653,7 @@ function nodesFromHtml(html) {
 }
 
 function nodesFromPlainText(text) {
-  const normalized = String(text || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+  const normalized = normalizeNewlines(text);
   const nodes = [];
   const lines = normalized.split("\n");
   lines.forEach((line, index) => {
@@ -598,6 +707,15 @@ function setSelectionAroundNodes(editor, nodes) {
   saveSelection(editor);
 }
 
+function afterMutation(editor, inserted = [], options = {}) {
+  repairContainer(editor);
+  refreshEditorUi(editor);
+  if (options.selectInserted) setSelectionAroundNodes(editor, inserted);
+  else if (options.caretInsideLast) setCaretInsideNodeEnd(editor, inserted[inserted.length - 1]);
+  else if (inserted.length) setSelectionAfterNode(editor, inserted[inserted.length - 1]);
+  pushEditorHistory(editor);
+}
+
 function replaceSelectionWithNodes(target, nodes, options = {}) {
   restoreSelection(target) || target.focus();
   const range = getSelectionRangeInEditor(target);
@@ -625,11 +743,7 @@ function replaceSelectionWithNodes(target, nodes, options = {}) {
     inserted.push(node);
   }
 
-  if (options.selectInserted) setSelectionAroundNodes(target, inserted);
-  else if (options.caretInsideLast) setCaretInsideNodeEnd(target, inserted[inserted.length - 1]);
-  else setSelectionAfterNode(target, inserted[inserted.length - 1]);
-
-  pushEditorHistory(target);
+  afterMutation(target, inserted, options);
   return inserted;
 }
 
@@ -639,8 +753,46 @@ function replaceSelectionWithHtml(target, html, options = {}) {
   return replaceSelectionWithNodes(target, nodes, options);
 }
 
-function insertHtmlAtSelection(target, html) {
-  return replaceSelectionWithHtml(target, html);
+function getRootBlock(node, editor) {
+  let element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  if (!element || element === editor) return null;
+  while (element.parentElement && element.parentElement !== editor) element = element.parentElement;
+  if (!element || element === editor || isEditorUi(element)) return null;
+  return element;
+}
+
+function rangeIntersectsNode(range, node) {
+  try { return range.intersectsNode(node); }
+  catch (error) { return false; }
+}
+
+function getSelectedRootBlocks(editor, range) {
+  if (!range) return [];
+  if (range.collapsed) {
+    const root = getRootBlock(range.startContainer, editor);
+    return root ? [root] : [];
+  }
+  return Array.from(editor.childNodes)
+    .filter(node => node.nodeType === Node.ELEMENT_NODE && !isEditorUi(node))
+    .filter(node => rangeIntersectsNode(range, node));
+}
+
+function replaceRootBlocksWithHtml(editor, blocks, html, options = {}) {
+  const validBlocks = blocks.filter(block => block && editor.contains(block) && !isEditorUi(block));
+  if (!validBlocks.length) return [];
+  const nodes = nodesFromHtml(html);
+  if (!nodes.length) return [];
+
+  flushEditorHistory(editor);
+  const first = validBlocks[0];
+  const inserted = [];
+  nodes.forEach(node => {
+    editor.insertBefore(node, first);
+    inserted.push(node);
+  });
+  validBlocks.forEach(block => block.remove());
+  afterMutation(editor, inserted, options);
+  return inserted;
 }
 
 function getSelectedText(target) {
@@ -650,19 +802,34 @@ function getSelectedText(target) {
   return window.getSelection().toString();
 }
 
-function getSelectedLines(target) {
-  const text = getSelectedText(target).replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
-  return text
+function selectedLinesFromText(text) {
+  return normalizeNewlines(text)
     .split("\n")
     .map(line => line.trim())
     .filter(Boolean);
 }
 
-function htmlForSelectedPlainText(text) {
-  const normalized = String(text || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
-  if (!normalized) return "";
-  if (/\n\s*\n/.test(normalized)) return htmlFromPlainText(normalized);
-  return escapeHtml(normalized).replace(/\n/g, "<br>");
+function linesFromBlocks(blocks) {
+  const lines = [];
+  blocks.forEach((block) => {
+    if (["UL", "OL"].includes(block.tagName)) {
+      block.querySelectorAll(":scope > li").forEach(li => {
+        const text = extractPlainText(li).trim();
+        if (text) lines.push(text);
+      });
+      return;
+    }
+    if (block.tagName === "TABLE") {
+      block.querySelectorAll("tr").forEach(tr => {
+        const row = Array.from(tr.children).map(cell => extractPlainText(cell).trim()).filter(Boolean).join("\t");
+        if (row) lines.push(row);
+      });
+      return;
+    }
+    const text = extractPlainText(block);
+    selectedLinesFromText(text).forEach(line => lines.push(line));
+  });
+  return lines;
 }
 
 function clearSelectedFormat(target) {
@@ -694,10 +861,7 @@ function parseTableSize(raw) {
   const rows = Number.parseInt(match[1], 10);
   const cols = Number.parseInt(match[2] || "3", 10);
   if (!Number.isInteger(rows) || !Number.isInteger(cols)) return null;
-  return {
-    rows: Math.min(Math.max(rows, 1), 20),
-    cols: Math.min(Math.max(cols, 1), 10),
-  };
+  return { rows: Math.min(Math.max(rows, 1), 20), cols: Math.min(Math.max(cols, 1), 10) };
 }
 
 function buildTableHtml(rows, cols) {
@@ -705,7 +869,7 @@ function buildTableHtml(rows, cols) {
   const bodyRows = Array.from({ length: Math.max(rows - 1, 1) }, () =>
     `<tr>${Array.from({ length: cols }, () => "<td>内容</td>").join("")}</tr>`,
   ).join("");
-  return `<table><thead>${head}</thead><tbody>${bodyRows}</tbody></table><p><br></p>`;
+  return `<table><thead>${head}</thead><tbody>${bodyRows}</tbody></table>`;
 }
 
 function insertTable(target) {
@@ -713,12 +877,9 @@ function insertTable(target) {
   const raw = prompt("请输入表格尺寸：行数,列数", "3,3");
   if (raw === null) return;
   const size = parseTableSize(raw);
-  if (!size) {
-    showToast("表格尺寸格式应类似：3,3");
-    return;
-  }
-  if (insertHtmlAtSelection(target, buildTableHtml(size.rows, size.cols)).length) {
-    showToast("已插入表格");
+  if (!size) { showToast("表格尺寸格式应类似：3,3"); return; }
+  if (replaceSelectionWithHtml(target, buildTableHtml(size.rows, size.cols), { selectInserted: true }).length) {
+    showToast("已插入表格，可点表格左上方按钮快速选中");
   }
 }
 
@@ -733,16 +894,27 @@ function applyListToSelection(target, ordered) {
   const range = getSelectionRangeInEditor(target);
   if (!range) return;
 
+  const rootBlocks = getSelectedRootBlocks(target, range);
+  if (!range.collapsed && rootBlocks.length) {
+    const lines = linesFromBlocks(rootBlocks);
+    if (!lines.length) { showToast("选中内容为空"); return; }
+    replaceRootBlocksWithHtml(target, rootBlocks, buildListHtml(lines, ordered), { caretInsideLast: true });
+    return;
+  }
+
   if (range.collapsed) {
+    const currentBlock = rootBlocks[0];
+    if (currentBlock && ["UL", "OL"].includes(currentBlock.tagName)) {
+      const lines = linesFromBlocks([currentBlock]);
+      replaceRootBlocksWithHtml(target, [currentBlock], buildListHtml(lines, ordered), { caretInsideLast: true });
+      return;
+    }
     replaceSelectionWithHtml(target, buildListHtml([""], ordered), { caretInsideLast: true });
     return;
   }
 
-  const lines = getSelectedLines(target);
-  if (!lines.length) {
-    showToast("选中内容为空");
-    return;
-  }
+  const lines = selectedLinesFromText(window.getSelection().toString());
+  if (!lines.length) { showToast("选中内容为空"); return; }
   replaceSelectionWithHtml(target, buildListHtml(lines, ordered), { requireSelection: true, caretInsideLast: true });
 }
 
@@ -751,10 +923,23 @@ function insertInlineCode(target) {
   const range = getSelectionRangeInEditor(target);
   if (!range) return;
 
+  if (range.startContainer.parentElement?.closest("pre")) {
+    showToast("当前已经在代码块内");
+    return;
+  }
+
   const selectedText = range.collapsed ? "代码" : window.getSelection().toString();
-  const text = selectedText.replace(/\r\n?/g, "\n");
-  const inlineText = text.includes("\n") ? text.replace(/\s*\n\s*/g, " ") : text;
+  const inlineText = normalizeNewlines(selectedText).replace(/\s*\n\s*/g, " ").trim() || "代码";
   replaceSelectionWithHtml(target, `<code>${escapeHtml(inlineText)}</code>`, { caretInsideLast: true });
+}
+
+function buildCodeBlockHtml(text) {
+  const code = trimOuterBlankLines(text).replace(/\n{3,}/g, "\n\n") || "// 在这里输入代码";
+  return `<pre><code>${escapeHtml(code)}</code></pre>`;
+}
+
+function selectionContainsOnlyCodeBlocks(blocks) {
+  return blocks.length > 0 && blocks.every(block => block.tagName === "PRE");
 }
 
 function insertCodeBlock(target) {
@@ -762,8 +947,33 @@ function insertCodeBlock(target) {
   const range = getSelectionRangeInEditor(target);
   if (!range) return;
 
-  const selectedText = range.collapsed ? "// 在这里输入代码" : window.getSelection().toString().replace(/\r\n?/g, "\n");
-  replaceSelectionWithHtml(target, `<pre><code>${escapeHtml(selectedText)}</code></pre>`, { caretInsideLast: true });
+  const rootBlocks = getSelectedRootBlocks(target, range);
+  const containsPre = rootBlocks.some(block => block.tagName === "PRE") || Boolean(range.startContainer.parentElement?.closest("pre"));
+
+  if (containsPre && (range.collapsed || selectionContainsOnlyCodeBlocks(rootBlocks))) {
+    repairContainer(target);
+    refreshEditorUi(target);
+    const pre = range.startContainer.parentElement?.closest("pre") || rootBlocks[rootBlocks.length - 1];
+    setCaretInsideNodeEnd(target, pre);
+    showToast("当前内容已经是代码块，未重复嵌套");
+    return;
+  }
+
+  if (rootBlocks.length && (!range.collapsed || rootBlocks[0]?.textContent.trim())) {
+    const text = rootBlocks.map(block => extractPlainText(block)).filter(Boolean).join("\n");
+    replaceRootBlocksWithHtml(target, rootBlocks, buildCodeBlockHtml(text), { caretInsideLast: true });
+    return;
+  }
+
+  const selectedText = range.collapsed ? "// 在这里输入代码" : window.getSelection().toString();
+  replaceSelectionWithHtml(target, buildCodeBlockHtml(selectedText), { caretInsideLast: true });
+}
+
+function htmlForSelectedPlainText(text) {
+  const normalized = normalizeNewlines(text);
+  if (!normalized) return "";
+  if (/\n\s*\n/.test(normalized)) return htmlFromPlainText(normalized);
+  return escapeHtml(normalized).replace(/\n/g, "<br>");
 }
 
 function createLink(target) {
@@ -773,23 +983,12 @@ function createLink(target) {
   const selectedText = selection && selection.rangeCount ? selection.toString() : "";
   const url = prompt("请输入链接 URL：");
   if (!url) return;
-  if (!isSafeUrl(url)) {
-    showToast("链接格式不安全或不支持");
-    return;
-  }
+  if (!isSafeUrl(url)) { showToast("链接格式不安全或不支持"); return; }
 
   restoreSelection(target) || target.focus();
   const href = escapeAttribute(url.trim());
   const linkText = selectedText.trim() ? htmlForSelectedPlainText(selectedText) : escapeHtml(url.trim());
   replaceSelectionWithHtml(target, `<a href="${href}" target="_blank" rel="noopener noreferrer">${linkText}</a>`, { caretInsideLast: true });
-}
-
-function rangeIntersectsNode(range, node) {
-  try {
-    return range.intersectsNode(node);
-  } catch (error) {
-    return false;
-  }
 }
 
 function closestEditableBlock(node, editor) {
@@ -801,7 +1000,7 @@ function closestEditableBlock(node, editor) {
 function getEditableBlocksInRange(target, range) {
   const selector = "p,h2,h3,li,pre,table";
   const blocks = Array.from(target.querySelectorAll(selector))
-    .filter(block => target.contains(block) && rangeIntersectsNode(range, block));
+    .filter(block => !isEditorUi(block) && target.contains(block) && rangeIntersectsNode(range, block));
 
   const filtered = blocks.filter(block => !blocks.some(other => other !== block && other.contains(block)));
   if (filtered.length) return filtered;
@@ -812,21 +1011,13 @@ function getEditableBlocksInRange(target, range) {
 
 function indentOf(block) {
   const value = Number.parseInt(block.getAttribute("data-indent") || "0", 10);
-  return Number.isInteger(value) && value > 0 ? Math.min(value, 6) : 0;
+  return Number.isInteger(value) && value > 0 ? Math.min(value, MAX_INDENT_LEVEL) : 0;
 }
 
 function setBlockIndent(block, value) {
-  const next = Math.min(Math.max(Number(value) || 0, 0), 6);
+  const next = Math.min(Math.max(Number(value) || 0, 0), MAX_INDENT_LEVEL);
   if (next > 0) block.setAttribute("data-indent", String(next));
   else block.removeAttribute("data-indent");
-}
-
-function ensureParagraphAtCaret(target, range) {
-  const paragraph = document.createElement("p");
-  paragraph.innerHTML = "<br>";
-  range.insertNode(paragraph);
-  setCaretInsideNodeEnd(target, paragraph);
-  return paragraph;
 }
 
 function adjustIndent(target, delta) {
@@ -834,11 +1025,7 @@ function adjustIndent(target, delta) {
   const range = getSelectionRangeInEditor(target);
   if (!range) return;
 
-  let blocks = getEditableBlocksInRange(target, range);
-  if (!blocks.length && range.collapsed) {
-    blocks = [ensureParagraphAtCaret(target, range)];
-  }
-
+  const blocks = getEditableBlocksInRange(target, range);
   if (!blocks.length) {
     showToast("请先选中要缩进的行，或把光标放到要缩进的行内");
     return;
@@ -846,16 +1033,10 @@ function adjustIndent(target, delta) {
 
   flushEditorHistory(target);
   blocks.forEach(block => setBlockIndent(block, indentOf(block) + delta));
-  setSelectionAroundNodes(target, blocks);
+  refreshEditorUi(target);
+  if (range.collapsed) setCaretInsideNodeEnd(target, blocks[0]);
+  else setSelectionAroundNodes(target, blocks);
   pushEditorHistory(target);
-}
-
-function increaseIndent(target) {
-  adjustIndent(target, 1);
-}
-
-function decreaseIndent(target) {
-  adjustIndent(target, -1);
 }
 
 function runCommand(button) {
@@ -866,65 +1047,31 @@ function runCommand(button) {
   const block = button.dataset.block;
   const command = button.dataset.command;
 
-  if (command === "clearFormat") {
-    clearSelectedFormat(target);
-    return;
-  }
+  try {
+    if (command === "clearFormat") return clearSelectedFormat(target);
+    if (command === "insertTable") return insertTable(target);
+    if (command === "insertUnorderedList") return applyListToSelection(target, false);
+    if (command === "insertOrderedList") return applyListToSelection(target, true);
+    if (command === "inlineCode") return insertInlineCode(target);
+    if (command === "codeBlock") return insertCodeBlock(target);
+    if (command === "indent") return adjustIndent(target, 1);
+    if (command === "outdent") return adjustIndent(target, -1);
+    if (command === "createLink") return createLink(target);
 
-  if (command === "insertTable") {
-    insertTable(target);
-    return;
-  }
-
-  if (command === "insertUnorderedList") {
-    applyListToSelection(target, false);
-    return;
-  }
-
-  if (command === "insertOrderedList") {
-    applyListToSelection(target, true);
-    return;
-  }
-
-  if (command === "inlineCode") {
-    insertInlineCode(target);
-    return;
-  }
-
-  if (command === "codeBlock") {
-    insertCodeBlock(target);
-    return;
-  }
-
-  if (command === "indent") {
-    increaseIndent(target);
-    return;
-  }
-
-  if (command === "outdent") {
-    decreaseIndent(target);
-    return;
-  }
-
-  if (command === "createLink") {
-    createLink(target);
-    return;
-  }
-
-  if (block) {
-    document.execCommand("formatBlock", false, block);
+    flushEditorHistory(target);
+    if (block) document.execCommand("formatBlock", false, block);
+    else document.execCommand(command, false, null);
     requestAnimationFrame(() => {
+      repairContainer(target);
+      refreshEditorUi(target);
       saveSelection(target);
       pushEditorHistory(target);
     });
-    return;
+  } catch (error) {
+    console.error(error);
+    showToast("本次操作被拦截：选区结构异常，请重新选择后再试");
+    refreshEditorUi(target);
   }
-
-  document.execCommand(command, false, null);
-  requestAnimationFrame(() => {
-    saveSelection(target);
-    pushEditorHistory(target);
-  });
 }
 
 function handlePaste(event) {
@@ -963,9 +1110,16 @@ function bindEditor(editor) {
   editor.addEventListener("mouseup", () => saveSelection(editor));
   editor.addEventListener("keyup", () => saveSelection(editor));
   editor.addEventListener("keydown", handleEditorKeydown);
+  editor.addEventListener("compositionstart", () => { state.isComposing = true; });
+  editor.addEventListener("compositionend", () => {
+    state.isComposing = false;
+    saveSelection(editor);
+    pushEditorHistory(editor);
+  });
   editor.addEventListener("input", () => {
     saveSelection(editor);
-    scheduleEditorHistory(editor);
+    if (!state.isComposing) pushEditorHistory(editor);
+    refreshEditorUi(editor);
   });
   editor.addEventListener("paste", handlePaste);
 }
@@ -978,6 +1132,15 @@ function handleDocumentSelectionChange() {
   if (!editor) return;
   state.activeEditor = editor;
   saveSelection(editor);
+}
+
+function selectTableFromHandle(handle) {
+  const editor = handle.closest(".rich-editor");
+  const table = handle.nextElementSibling?.tagName === "TABLE" ? handle.nextElementSibling : null;
+  if (!editor || !table) return;
+  editor.focus();
+  setSelectionAroundNodes(editor, [table]);
+  showToast("已选中表格，可复制、删除、清格式或重新套用操作");
 }
 
 function bindEvents() {
@@ -1007,6 +1170,17 @@ function bindEvents() {
       event.preventDefault();
     });
     button.addEventListener("click", () => runCommand(button));
+  });
+
+  [elements.questionEditor, elements.answerEditor].forEach((editor) => {
+    editor.addEventListener("mousedown", (event) => {
+      const handle = event.target.closest('[data-editor-ui="true"].table-select-handle');
+      if (handle) event.preventDefault();
+    });
+    editor.addEventListener("click", (event) => {
+      const handle = event.target.closest('[data-editor-ui="true"].table-select-handle');
+      if (handle) selectTableFromHandle(handle);
+    });
   });
 
   document.addEventListener("selectionchange", handleDocumentSelectionChange);

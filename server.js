@@ -226,6 +226,7 @@ function cleanHtml(html) {
 
   // 个人本地工具的轻量白名单清理：统一正文模板，去掉外部样式、脚本、事件属性。
   value = value
+    .replace(/<button\b[^>]*data-editor-ui[^>]*>[\s\S]*?<\/button>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<\s*(script|style|iframe|object|embed|svg|math|meta|link)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
     .replace(/<\s*(script|style|iframe|object|embed|svg|math|meta|link)[^>]*\/?\s*>/gi, "")

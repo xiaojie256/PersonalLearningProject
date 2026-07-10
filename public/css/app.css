@@ -507,3 +507,45 @@ input, select {
 .rich-editor table[data-indent="4"] { width: calc(100% - 6.4em); }
 .rich-editor table[data-indent="5"] { width: calc(100% - 8em); }
 .rich-editor table[data-indent="6"] { width: calc(100% - 9.6em); }
+
+/* Knowledge editor v6: safer code blocks, table quick-select handle, and less surprise spacing. */
+.rich-editor pre {
+  margin: 0.55em 0;
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+
+.rich-editor pre + pre {
+  margin-top: 0.55em;
+}
+
+.rich-editor .table-select-handle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 4px;
+  border: 1px solid rgba(79, 70, 229, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--primary);
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  user-select: none;
+}
+
+.rich-editor .table-select-handle:hover {
+  border-color: rgba(79, 70, 229, 0.5);
+  background: rgba(79, 70, 229, 0.08);
+}
+
+.rich-editor .table-select-handle + table {
+  margin-top: 0;
+}
+
+.rich-editor table::selection,
+.rich-editor th::selection,
+.rich-editor td::selection {
+  background: rgba(79, 70, 229, 0.18);
+}
