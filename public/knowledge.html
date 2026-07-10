@@ -12,7 +12,7 @@
       <a class="back-link" href="/">← 主页</a>
       <p class="eyebrow">Knowledge Base</p>
       <h1>知识记录</h1>
-      <p class="muted">题目和答案会分别保存为本地 .html 文件，保留加粗、标题、列表、链接等格式。</p>
+      <p class="muted">题目和答案会分别保存为本地 .html 文件。粘贴外部内容时会自动套用统一正文模板，保留加粗、列表、标题、链接等必要格式。</p>
 
       <div class="search-box">
         <input id="searchInput" type="search" placeholder="搜索题目、答案、标签..." autocomplete="off" />
@@ -20,7 +20,7 @@
         <select id="tagFilter"><option value="">全部标签</option></select>
       </div>
 
-      <button id="newButton" class="primary-button">+ 新建记录</button>
+      <button id="newButton" class="primary-button" type="button">+ 新建记录</button>
       <div id="recordList" class="record-list" aria-live="polite"></div>
     </aside>
 
@@ -37,9 +37,17 @@
       </div>
 
       <div class="field-grid">
-        <label><span>标题</span><input id="titleInput" type="text" placeholder="例如：HashMap 的底层结构是什么？" /></label>
-        <label><span>分类</span><input id="categoryInput" type="text" placeholder="例如：Java 集合" /></label>
-        <label class="full-line"><span>标签</span><input id="tagsInput" type="text" placeholder="用逗号分隔，例如：Java, 集合, 面试" /></label>
+        <label class="title-field">
+          <span>标题</span>
+          <input id="titleInput" type="text" placeholder="例如：HashMap 的底层结构是什么？" autocomplete="off" />
+          <small id="titleHint" class="field-hint" aria-live="polite"></small>
+        </label>
+        <label><span>分类</span><input id="categoryInput" type="text" placeholder="例如：Java 集合" autocomplete="off" /></label>
+        <label class="full-line"><span>标签</span><input id="tagsInput" type="text" placeholder="用逗号分隔，例如：Java, 集合, 面试" autocomplete="off" /></label>
+      </div>
+
+      <div class="editor-tip" role="note">
+        正文模板：粘贴时会去掉外部字体、字号、颜色、间距和危险脚本，只保留段落、加粗、列表、标题、代码、引用、链接等结构。点击“清格式”会把当前输入框恢复为统一正文样式。
       </div>
 
       <div class="editor-block">
@@ -51,7 +59,7 @@
             <button data-command="insertOrderedList" type="button">编号</button>
             <button data-block="h2" type="button">标题</button>
             <button data-command="createLink" type="button">链接</button>
-            <button data-command="removeFormat" type="button">清格式</button>
+            <button data-command="clearFormat" type="button">清格式</button>
           </div>
         </div>
         <article id="questionEditor" class="rich-editor" contenteditable="true" data-placeholder="在这里输入题目，可加粗、列列表、放链接..."></article>
@@ -66,7 +74,7 @@
             <button data-command="insertOrderedList" type="button">编号</button>
             <button data-block="h2" type="button">标题</button>
             <button data-command="createLink" type="button">链接</button>
-            <button data-command="removeFormat" type="button">清格式</button>
+            <button data-command="clearFormat" type="button">清格式</button>
           </div>
         </div>
         <article id="answerEditor" class="rich-editor tall" contenteditable="true" data-placeholder="在这里输入答案，格式会以 HTML 保存到本地文件..."></article>

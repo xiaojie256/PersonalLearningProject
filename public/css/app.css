@@ -347,3 +347,107 @@ input, select {
   .editor-topbar, .editor-label-row, .section-head, .app-top { align-items: flex-start; flex-direction: column; }
   .hero h1 { letter-spacing: -0.04em; }
 }
+
+/* Knowledge editor hardening: unified rich-text baseline, paste cleanup hints, duplicate title feedback. */
+.title-field input.warning {
+  border-color: rgba(245, 158, 11, 0.72);
+}
+
+.field-hint {
+  display: block;
+  min-height: 18px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.5;
+}
+
+.field-hint.warning { color: #b45309; }
+.field-hint.ok { color: #047857; }
+
+.editor-tip {
+  margin: -8px 0 18px;
+  padding: 12px 14px;
+  border: 1px dashed rgba(79, 70, 229, 0.2);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.46);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.rich-editor {
+  max-width: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 16px;
+  line-height: 1.75;
+  white-space: normal;
+}
+
+.rich-editor :where(*) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: inherit;
+  color: inherit;
+}
+
+.rich-editor :where(p, blockquote, ul, ol, pre, h2, h3) {
+  margin: 0 0 0.8em;
+}
+
+.rich-editor :where(p, li, blockquote, pre, code, strong, em, u, a) {
+  font-size: 1rem;
+  line-height: 1.75;
+}
+
+.rich-editor h2 {
+  margin: 0.9em 0 0.45em;
+  font-size: 1.2rem;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+}
+
+.rich-editor h3 {
+  margin: 0.8em 0 0.4em;
+  font-size: 1.08rem;
+  line-height: 1.45;
+}
+
+.rich-editor blockquote {
+  border-left: 3px solid rgba(79, 70, 229, 0.32);
+  padding-left: 12px;
+  color: #52525b;
+}
+
+.rich-editor pre {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(244, 244, 245, 0.78);
+  white-space: pre-wrap;
+}
+
+.rich-editor code {
+  padding: 0.12em 0.32em;
+  border-radius: 7px;
+  background: rgba(244, 244, 245, 0.9);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+.rich-editor pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.rich-editor ul,
+.rich-editor ol {
+  padding-left: 1.45em;
+}
+
+.rich-editor > :last-child {
+  margin-bottom: 0;
+}

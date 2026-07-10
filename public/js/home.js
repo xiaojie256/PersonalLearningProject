@@ -1,12 +1,19 @@
 const shortcutGrid = document.querySelector("#shortcutGrid");
 
-function escapeHtml(text) {
-  return String(text || "")
+function escapeHtml(value) {
+  return String(value || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function safeUrl(value) {
+  const url = String(value || "").trim();
+  if (!url) return "#";
+  if (/^javascript:/i.test(url)) return "#";
+  return url;
 }
 
 function accentClass(accent) {
@@ -15,28 +22,40 @@ function accentClass(accent) {
 }
 
 function renderShortcuts(shortcuts) {
-  if (!shortcuts.length) {
-    shortcutGrid.innerHTML = '<p class="empty-state">还没有快捷入口。请编辑 data/shortcuts.json 添加 URL。</p>';
+  if (!shortcutGrid) return;
+
+  if (!Array.isArray(shortcuts) || !shortcuts.length) {
+    shortcutGrid.innerHTML =
+      '<p class="empty-state">还没有快捷入口。请编辑 data/shortcuts.json 添加 URL。</p>';
     return;
   }
 
-  shortcutGrid.innerHTML = shortcuts.map(item => `
-    <a class="shortcut-card ${accentClass(item.accent)}" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">
+  shortcutGrid.innerHTML = shortcuts
+    .map(
+      (item) => `
+    <a class="shortcut-card ${accentClass(item.accent)}" href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
       <span class="card-orb"></span>
-      <strong>${escapeHtml(item.title)}</strong>
+      <strong>${escapeHtml(item.title || "未命名入口")}</strong>
       <span>${escapeHtml(item.description || "")}</span>
       <em>新标签页打开 ↗</em>
     </a>
-  `).join("");
+  `,
+    )
+    .join("");
 }
 
 async function initHome() {
+  if (!shortcutGrid) return;
+
   try {
-    const response = await fetch("/api/shortcuts");
+    const response = await fetch("/api/shortcuts", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const shortcuts = await response.json();
-    renderShortcuts(Array.isArray(shortcuts) ? shortcuts : []);
+    renderShortcuts(shortcuts);
   } catch (error) {
-    shortcutGrid.innerHTML = '<p class="empty-state">快捷入口加载失败，请确认 Node 服务正在运行。</p>';
+    shortcutGrid.innerHTML =
+      '<p class="empty-state">快捷入口加载失败，请确认 Node 服务正在运行，并检查 /api/shortcuts。</p>';
+    console.error("快捷入口加载失败：", error);
   }
 }
 
