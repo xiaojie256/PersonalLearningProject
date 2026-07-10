@@ -174,25 +174,50 @@ async function loadNotes() {
   renderCalendar();
 }
 
-function renderStats() {
-  elements.todayStat.textContent = formatHours(state.stats.todayMs);
-  elements.weekStat.textContent = formatHours(state.stats.weekMs);
-  elements.totalStat.textContent = formatHours(state.stats.totalMs);
-  elements.countStat.textContent = String(state.stats.count || 0);
+function setStatText(element, value) {
+  element.textContent = value;
+  element.title = value;
+}
 
+function safeDurationMs(value) {
+  const number = Number(value || 0);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+function renderStats() {
+  setStatText(elements.todayStat, formatHours(state.stats.todayMs));
+  setStatText(elements.weekStat, formatHours(state.stats.weekMs));
+  setStatText(elements.totalStat, formatHours(state.stats.totalMs));
+  setStatText(elements.countStat, String(state.stats.count || 0));
+
+  const chartDays = 14;
   const days = [];
   const today = new Date();
-  for (let i = 13; i >= 0; i -= 1) {
+  for (let i = chartDays - 1; i >= 0; i -= 1) {
     const d = new Date(today);
     d.setDate(d.getDate() - i);
     const key = ymd(d);
-    days.push({ key, label: `${d.getMonth() + 1}/${d.getDate()}`, value: state.stats.daily?.[key] || 0 });
+    days.push({
+      key,
+      label: `${d.getMonth() + 1}/${d.getDate()}`,
+      value: safeDurationMs(state.stats.daily?.[key]),
+    });
   }
+
   const max = Math.max(...days.map(item => item.value), 1);
+  elements.chart.style.setProperty('--chart-columns', String(chartDays));
   elements.chart.innerHTML = days.map(item => {
-    const h = Math.max(4, Math.round(item.value / max * 145));
-    return `<div class="bar-wrap" title="${item.key}：${formatHours(item.value)}"><div class="bar" style="height:${h}px"></div><span class="bar-label">${item.label}</span></div>`;
-  }).join("");
+    const heightPercent = item.value > 0 ? Math.max(2, Math.min(100, item.value / max * 100)) : 0;
+    const title = `${item.key}：${formatHours(item.value)}`;
+    return `
+      <div class="bar-wrap" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}">
+        <div class="bar-track">
+          <div class="bar ${item.value > 0 ? '' : 'bar-empty'}" style="--bar-height:${heightPercent.toFixed(2)}%"></div>
+        </div>
+        <span class="bar-label">${escapeHtml(item.label)}</span>
+      </div>
+    `;
+  }).join('');
 }
 
 function renderRecords() {
