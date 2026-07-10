@@ -2,12 +2,22 @@
   "version": 1,
   "records": [
     {
+      "id": "c309815b-8bb8-4a1f-bb23-f76a7d2cdff4",
+      "title": "String 为什么是不可变的?",
+      "category": "Java 基本语法",
+      "tags": [],
+      "createdAt": "2026-07-10T16:45:01.492Z",
+      "updatedAt": "2026-07-10T16:45:01.492Z",
+      "excerpt": "安全性 可以实现字符串常量池 方便缓存 hashCode 线程安全",
+      "searchText": "string 为什么是不可变的? java 基本语法   安全性 可以实现字符串常量池 方便缓存 hashcode 线程安全"
+    },
+    {
       "id": "bea52668-32f6-4b86-877e-86964bd621ea",
       "title": "String、StringBuilder、StringBuffer 的区别?",
       "category": "未分类",
       "tags": [],
       "createdAt": "2026-07-10T16:38:53.508Z",
-      "updatedAt": "2026-07-10T16:38:53.508Z",
+      "updatedAt": "2026-07-10T16:56:44.343Z",
       "excerpt": "String 是不可变的。 String s = \"abc\"; s = s + \"d\"; 这里不是修改原来的 \"abc\"，而是创建了新的字符串对象。 StringBuilder StringBuilder 是可变的，线程不安全，性能较高。 StringBuffer StringBuffer 也是可变的，但是线程安全，因",
       "searchText": "string、stringbuilder、stringbuffer 的区别? 未分类   string 是不可变的。 string s = \"abc\"; s = s + \"d\"; 这里不是修改原来的 \"abc\"，而是创建了新的字符串对象。 stringbuilder stringbuilder 是可变的，线程不安全，性能较高。 stringbuffer stringbuffer 也是可变的，但是线程安全，因为很多方法加了 synchronized。"
     },
@@ -37,7 +47,7 @@
       "category": "Java 基本语法",
       "tags": [],
       "createdAt": "2026-07-10T16:37:55.994Z",
-      "updatedAt": "2026-07-10T16:37:55.994Z",
+      "updatedAt": "2026-07-10T17:03:53.361Z",
       "excerpt": "自动装箱 ：基本数据类型自动转换成对应的包装类。 int a = 10; Integer b = a; // 自动装箱，等价于 Integer.valueOf(a) 自动拆箱 ：包装类自动转换成基本数据类型。 Integer a = 10; int b = a; // 自动拆箱，等价于 a.intValue() 常见对",
       "searchText": "自动装箱和拆箱是什么? java 基本语法   自动装箱 ：基本数据类型自动转换成对应的包装类。 int a = 10; integer b = a; // 自动装箱，等价于 integer.valueof(a) 自动拆箱 ：包装类自动转换成基本数据类型。 integer a = 10; int b = a; // 自动拆箱，等价于 a.intvalue() 常见对应关系： int -> integer long -> long double -> double boolean -> boolean char -> character 额外注意点： integer a = null; int b = a; // nullpointerexception 因为拆箱时会调用： a.intvalue() 如果 a 是 null，就会空指针异常。"
     },

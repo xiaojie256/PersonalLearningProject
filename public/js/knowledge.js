@@ -36,6 +36,7 @@ const ALLOWED_TAGS = new Set([
 ]);
 const BLOCK_TAGS = new Set(["blockquote", "h2", "h3", "li", "ol", "p", "pre", "ul", "table", "thead", "tbody", "tfoot", "tr"]);
 const TABLE_CELL_TAGS = new Set(["td", "th"]);
+const INDENTABLE_TAGS = new Set(["p", "h2", "h3", "li", "pre", "table"]);
 const DANGEROUS_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "meta", "link"]);
 const MAX_HISTORY_STEPS = 80;
 
@@ -152,6 +153,13 @@ function cleanNode(node) {
   if (TABLE_CELL_TAGS.has(tag)) {
     copyPositiveIntAttribute(node, element, "colspan", 20);
     copyPositiveIntAttribute(node, element, "rowspan", 50);
+  }
+
+  if (INDENTABLE_TAGS.has(tag)) {
+    const indent = Number.parseInt(node.getAttribute("data-indent") || "0", 10);
+    if (Number.isInteger(indent) && indent > 0) {
+      element.setAttribute("data-indent", String(Math.min(indent, 6)));
+    }
   }
 
   appendCleanChildren(node, element);
@@ -520,22 +528,134 @@ async function deleteRecord() {
   await loadRecords();
 }
 
-function insertHtmlAtSelection(target, html) {
-  restoreSelection(target);
-  target.focus();
-  document.execCommand("insertHTML", false, html);
-  requestAnimationFrame(() => {
-    saveSelection(target);
-    pushEditorHistory(target);
-  });
-}
-
 function getSelectionRangeInEditor(editor) {
+  restoreSelection(editor);
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   if (!isRangeInsideEditor(range, editor)) return null;
   return range;
+}
+
+function nodesFromHtml(html) {
+  const template = document.createElement("template");
+  template.innerHTML = sanitizeRichHtml(html);
+  return Array.from(template.content.childNodes);
+}
+
+function nodesFromPlainText(text) {
+  const normalized = String(text || "").replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+  const nodes = [];
+  const lines = normalized.split("\n");
+  lines.forEach((line, index) => {
+    if (line) nodes.push(document.createTextNode(line));
+    if (index < lines.length - 1) nodes.push(document.createElement("br"));
+  });
+  if (!nodes.length) nodes.push(document.createTextNode(""));
+  return nodes;
+}
+
+function setSelectionAfterNode(editor, node) {
+  const selection = window.getSelection();
+  if (!selection || !node) return;
+  const range = document.createRange();
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  saveSelection(editor);
+}
+
+function setCaretInsideNodeEnd(editor, node) {
+  if (!node) return;
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  let target = node;
+
+  if (target.nodeType === Node.ELEMENT_NODE) {
+    const editable = target.querySelector?.("li:last-child, code, td:last-child, th:last-child") || target;
+    target = editable;
+  }
+
+  range.selectNodeContents(target);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  saveSelection(editor);
+}
+
+function setSelectionAroundNodes(editor, nodes) {
+  const validNodes = nodes.filter(node => node && editor.contains(node));
+  if (!validNodes.length) return;
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.setStartBefore(validNodes[0]);
+  range.setEndAfter(validNodes[validNodes.length - 1]);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  saveSelection(editor);
+}
+
+function replaceSelectionWithNodes(target, nodes, options = {}) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+  if (!range) {
+    showToast("请先把光标放到编辑框内");
+    return [];
+  }
+
+  if (range.collapsed && options.requireSelection) {
+    showToast(options.emptySelectionMessage || "请先选中要处理的内容");
+    return [];
+  }
+
+  const usableNodes = nodes.filter(Boolean);
+  if (!usableNodes.length) return [];
+
+  flushEditorHistory(target);
+  range.deleteContents();
+
+  const inserted = [];
+  for (const node of usableNodes) {
+    range.insertNode(node);
+    range.setStartAfter(node);
+    range.collapse(true);
+    inserted.push(node);
+  }
+
+  if (options.selectInserted) setSelectionAroundNodes(target, inserted);
+  else if (options.caretInsideLast) setCaretInsideNodeEnd(target, inserted[inserted.length - 1]);
+  else setSelectionAfterNode(target, inserted[inserted.length - 1]);
+
+  pushEditorHistory(target);
+  return inserted;
+}
+
+function replaceSelectionWithHtml(target, html, options = {}) {
+  const nodes = nodesFromHtml(html);
+  if (!nodes.length) return [];
+  return replaceSelectionWithNodes(target, nodes, options);
+}
+
+function insertHtmlAtSelection(target, html) {
+  return replaceSelectionWithHtml(target, html);
+}
+
+function getSelectedText(target) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+  if (!range || range.collapsed) return "";
+  return window.getSelection().toString();
+}
+
+function getSelectedLines(target) {
+  const text = getSelectedText(target).replace(/\u00a0/g, " ").replace(/\r\n?/g, "\n");
+  return text
+    .split("\n")
+    .map(line => line.trim())
+    .filter(Boolean);
 }
 
 function htmlForSelectedPlainText(text) {
@@ -544,6 +664,7 @@ function htmlForSelectedPlainText(text) {
   if (/\n\s*\n/.test(normalized)) return htmlFromPlainText(normalized);
   return escapeHtml(normalized).replace(/\n/g, "<br>");
 }
+
 function clearSelectedFormat(target) {
   restoreSelection(target) || target.focus();
   const range = getSelectionRangeInEditor(target);
@@ -554,14 +675,16 @@ function clearSelectedFormat(target) {
   }
 
   const selectedText = window.getSelection().toString();
-  const html = htmlForSelectedPlainText(selectedText);
-  if (!html) {
+  if (!selectedText) {
     showToast("选中内容为空");
     return;
   }
 
-  insertHtmlAtSelection(target, html);
-  showToast("已清除选中内容格式");
+  const inserted = replaceSelectionWithNodes(target, nodesFromPlainText(selectedText), {
+    requireSelection: true,
+    emptySelectionMessage: "请先选中要清格式的内容",
+  });
+  if (inserted.length) showToast("已清除选中内容格式");
 }
 
 function parseTableSize(raw) {
@@ -594,8 +717,53 @@ function insertTable(target) {
     showToast("表格尺寸格式应类似：3,3");
     return;
   }
-  insertHtmlAtSelection(target, buildTableHtml(size.rows, size.cols));
-  showToast("已插入表格");
+  if (insertHtmlAtSelection(target, buildTableHtml(size.rows, size.cols)).length) {
+    showToast("已插入表格");
+  }
+}
+
+function buildListHtml(lines, ordered) {
+  const tag = ordered ? "ol" : "ul";
+  const safeLines = lines.length ? lines : [""];
+  return `<${tag}>${safeLines.map(line => `<li>${line ? escapeHtml(line) : "<br>"}</li>`).join("")}</${tag}>`;
+}
+
+function applyListToSelection(target, ordered) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+  if (!range) return;
+
+  if (range.collapsed) {
+    replaceSelectionWithHtml(target, buildListHtml([""], ordered), { caretInsideLast: true });
+    return;
+  }
+
+  const lines = getSelectedLines(target);
+  if (!lines.length) {
+    showToast("选中内容为空");
+    return;
+  }
+  replaceSelectionWithHtml(target, buildListHtml(lines, ordered), { requireSelection: true, caretInsideLast: true });
+}
+
+function insertInlineCode(target) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+  if (!range) return;
+
+  const selectedText = range.collapsed ? "代码" : window.getSelection().toString();
+  const text = selectedText.replace(/\r\n?/g, "\n");
+  const inlineText = text.includes("\n") ? text.replace(/\s*\n\s*/g, " ") : text;
+  replaceSelectionWithHtml(target, `<code>${escapeHtml(inlineText)}</code>`, { caretInsideLast: true });
+}
+
+function insertCodeBlock(target) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+  if (!range) return;
+
+  const selectedText = range.collapsed ? "// 在这里输入代码" : window.getSelection().toString().replace(/\r\n?/g, "\n");
+  replaceSelectionWithHtml(target, `<pre><code>${escapeHtml(selectedText)}</code></pre>`, { caretInsideLast: true });
 }
 
 function createLink(target) {
@@ -611,16 +779,83 @@ function createLink(target) {
   }
 
   restoreSelection(target) || target.focus();
-  const currentRange = getSelectionRangeInEditor(target);
   const href = escapeAttribute(url.trim());
   const linkText = selectedText.trim() ? htmlForSelectedPlainText(selectedText) : escapeHtml(url.trim());
+  replaceSelectionWithHtml(target, `<a href="${href}" target="_blank" rel="noopener noreferrer">${linkText}</a>`, { caretInsideLast: true });
+}
 
-  if (!currentRange || currentRange.collapsed) {
-    insertHtmlAtSelection(target, `<a href="${href}" target="_blank" rel="noopener noreferrer">${linkText}</a>`);
+function rangeIntersectsNode(range, node) {
+  try {
+    return range.intersectsNode(node);
+  } catch (error) {
+    return false;
+  }
+}
+
+function closestEditableBlock(node, editor) {
+  const start = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  if (!start || start === editor) return null;
+  return start.closest("p,h2,h3,li,pre,table") || null;
+}
+
+function getEditableBlocksInRange(target, range) {
+  const selector = "p,h2,h3,li,pre,table";
+  const blocks = Array.from(target.querySelectorAll(selector))
+    .filter(block => target.contains(block) && rangeIntersectsNode(range, block));
+
+  const filtered = blocks.filter(block => !blocks.some(other => other !== block && other.contains(block)));
+  if (filtered.length) return filtered;
+
+  const fallback = closestEditableBlock(range.startContainer, target);
+  return fallback ? [fallback] : [];
+}
+
+function indentOf(block) {
+  const value = Number.parseInt(block.getAttribute("data-indent") || "0", 10);
+  return Number.isInteger(value) && value > 0 ? Math.min(value, 6) : 0;
+}
+
+function setBlockIndent(block, value) {
+  const next = Math.min(Math.max(Number(value) || 0, 0), 6);
+  if (next > 0) block.setAttribute("data-indent", String(next));
+  else block.removeAttribute("data-indent");
+}
+
+function ensureParagraphAtCaret(target, range) {
+  const paragraph = document.createElement("p");
+  paragraph.innerHTML = "<br>";
+  range.insertNode(paragraph);
+  setCaretInsideNodeEnd(target, paragraph);
+  return paragraph;
+}
+
+function adjustIndent(target, delta) {
+  restoreSelection(target) || target.focus();
+  const range = getSelectionRangeInEditor(target);
+  if (!range) return;
+
+  let blocks = getEditableBlocksInRange(target, range);
+  if (!blocks.length && range.collapsed) {
+    blocks = [ensureParagraphAtCaret(target, range)];
+  }
+
+  if (!blocks.length) {
+    showToast("请先选中要缩进的行，或把光标放到要缩进的行内");
     return;
   }
 
-  insertHtmlAtSelection(target, `<a href="${href}" target="_blank" rel="noopener noreferrer">${linkText}</a>`);
+  flushEditorHistory(target);
+  blocks.forEach(block => setBlockIndent(block, indentOf(block) + delta));
+  setSelectionAroundNodes(target, blocks);
+  pushEditorHistory(target);
+}
+
+function increaseIndent(target) {
+  adjustIndent(target, 1);
+}
+
+function decreaseIndent(target) {
+  adjustIndent(target, -1);
 }
 
 function runCommand(button) {
@@ -638,6 +873,36 @@ function runCommand(button) {
 
   if (command === "insertTable") {
     insertTable(target);
+    return;
+  }
+
+  if (command === "insertUnorderedList") {
+    applyListToSelection(target, false);
+    return;
+  }
+
+  if (command === "insertOrderedList") {
+    applyListToSelection(target, true);
+    return;
+  }
+
+  if (command === "inlineCode") {
+    insertInlineCode(target);
+    return;
+  }
+
+  if (command === "codeBlock") {
+    insertCodeBlock(target);
+    return;
+  }
+
+  if (command === "indent") {
+    increaseIndent(target);
+    return;
+  }
+
+  if (command === "outdent") {
+    decreaseIndent(target);
     return;
   }
 
@@ -672,11 +937,7 @@ function handlePaste(event) {
   const text = clipboard?.getData("text/plain") || "";
   const cleaned = html ? sanitizeRichHtml(html) : htmlFromPlainText(text);
 
-  document.execCommand("insertHTML", false, cleaned || escapeHtml(text));
-  requestAnimationFrame(() => {
-    saveSelection(editor);
-    pushEditorHistory(editor);
-  });
+  replaceSelectionWithHtml(editor, cleaned || escapeHtml(text));
 }
 
 function handleEditorKeydown(event) {

@@ -492,3 +492,18 @@ input, select {
 .toolbar button:active {
   transform: translateY(1px);
 }
+
+/* Knowledge editor v5: line-level indentation without blockquote wrappers. */
+.rich-editor :where(p, h2, h3, li, pre, table)[data-indent="1"] { margin-left: 1.6em; }
+.rich-editor :where(p, h2, h3, li, pre, table)[data-indent="2"] { margin-left: 3.2em; }
+.rich-editor :where(p, h2, h3, li, pre, table)[data-indent="3"] { margin-left: 4.8em; }
+.rich-editor :where(p, h2, h3, li, pre, table)[data-indent="4"] { margin-left: 6.4em; }
+.rich-editor :where(p, h2, h3, li, pre, table)[data-indent="5"] { margin-left: 8em; }
+.rich-editor :where(p, h2, h3, li, pre, table)[data-indent="6"] { margin-left: 9.6em; }
+
+.rich-editor table[data-indent="1"] { width: calc(100% - 1.6em); }
+.rich-editor table[data-indent="2"] { width: calc(100% - 3.2em); }
+.rich-editor table[data-indent="3"] { width: calc(100% - 4.8em); }
+.rich-editor table[data-indent="4"] { width: calc(100% - 6.4em); }
+.rich-editor table[data-indent="5"] { width: calc(100% - 8em); }
+.rich-editor table[data-indent="6"] { width: calc(100% - 9.6em); }

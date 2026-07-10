@@ -1,1 +1,2 @@
-<p>String 是不可变的。</p><p>String s = "abc";</p><p>s = s + "d";</p><p>这里不是修改原来的 "abc"，而是创建了新的字符串对象。</p><p>StringBuilder</p><p>StringBuilder 是可变的，线程不安全，性能较高。</p><p>StringBuffer</p><p>StringBuffer 也是可变的，但是线程安全，因为很多方法加了 synchronized。</p>
+<p>String 是不可变的。</p><pre><code>String s = "abc";
+s = s + "d";</code></pre><p>这里不是修改原来的 "abc"，而是创建了新的字符串对象。</p><p>StringBuilder</p><p>StringBuilder 是可变的，线程不安全，性能较高。</p><p>StringBuffer</p><p>StringBuffer 也是可变的，但是线程安全，因为很多方法加了 synchronized。</p>

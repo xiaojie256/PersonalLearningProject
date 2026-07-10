@@ -54,7 +54,7 @@
       </div>
 
       <div class="editor-tip" role="note">
-        正文模板：粘贴时会去掉外部字体、字号、颜色、间距和危险脚本，只保留段落、加粗、列表、编号、标题、代码、引用、链接和表格结构。分类输入框会自动提供已有分类候选。点击“清格式”只会处理当前选中的内容；未选中内容不会被改动。
+        正文模板：粘贴时会去掉外部字体、字号、颜色、间距和危险脚本，只保留段落、加粗、列表、编号、缩进、标题、行内代码、多行代码块、引用、链接和表格结构。分类输入框会自动提供已有分类候选。点击“清格式”只会处理当前选中的内容；未选中内容不会被改动。
       </div>
 
       <div class="editor-block">
@@ -64,7 +64,11 @@
             <button data-command="bold" type="button"><b>B</b></button>
             <button data-command="insertUnorderedList" type="button">列表</button>
             <button data-command="insertOrderedList" type="button">编号</button>
+            <button data-command="indent" type="button">缩进+</button>
+            <button data-command="outdent" type="button">缩进-</button>
             <button data-block="h2" type="button">标题</button>
+            <button data-command="inlineCode" type="button">行内代码</button>
+            <button data-command="codeBlock" type="button">代码块</button>
             <button data-command="createLink" type="button">链接</button>
             <button data-command="insertTable" type="button">表格</button>
             <button data-command="clearFormat" type="button">清格式</button>
@@ -80,7 +84,11 @@
             <button data-command="bold" type="button"><b>B</b></button>
             <button data-command="insertUnorderedList" type="button">列表</button>
             <button data-command="insertOrderedList" type="button">编号</button>
+            <button data-command="indent" type="button">缩进+</button>
+            <button data-command="outdent" type="button">缩进-</button>
             <button data-block="h2" type="button">标题</button>
+            <button data-command="inlineCode" type="button">行内代码</button>
+            <button data-command="codeBlock" type="button">代码块</button>
             <button data-command="createLink" type="button">链接</button>
             <button data-command="insertTable" type="button">表格</button>
             <button data-command="clearFormat" type="button">清格式</button>
