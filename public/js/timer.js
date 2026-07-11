@@ -2,7 +2,9 @@ const timerState = {
   isStudying: false,
   startAt: null,
   note: "",
+  sessionId: null,
   records: [],
+  recordsTotal: 0,
   stats: {
     todayMs: 0,
     weekMs: 0,
@@ -14,6 +16,13 @@ const timerState = {
   calendarCursor: new Date(),
   tickTimer: null,
   searchTimer: null,
+  noteSaveTimer: null,
+  operationBusy: false,
+  stateRequestId: 0,
+  recordsRequestId: 0,
+  recordsAbortController: null,
+  lastSavedNote: "",
+  noteSaveQueue: Promise.resolve(),
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -109,22 +118,43 @@ function formatDuration(ms, options = {}) {
   return `${hours}h ${minutes}m`;
 }
 
+function setOperationBusy(value) {
+  timerState.operationBusy = Boolean(value);
+  setButtonState();
+}
+
 function setButtonState() {
-  if (elements.startButton) elements.startButton.disabled = timerState.isStudying;
-  if (elements.stopButton) elements.stopButton.disabled = !timerState.isStudying;
-  if (elements.saveNoteButton) elements.saveNoteButton.disabled = !timerState.isStudying;
+  if (elements.startButton) {
+    elements.startButton.disabled = timerState.operationBusy || timerState.isStudying;
+  }
+  if (elements.stopButton) {
+    elements.stopButton.disabled = timerState.operationBusy || !timerState.isStudying;
+  }
+  if (elements.saveNoteButton) {
+    elements.saveNoteButton.disabled = timerState.operationBusy || !timerState.isStudying;
+  }
+  if (elements.activeNote) {
+    elements.activeNote.disabled = timerState.operationBusy;
+  }
 }
 
 function updateTimerDisplay() {
   const startTime = timerState.startAt ? new Date(timerState.startAt).getTime() : 0;
-  const elapsed = timerState.isStudying && startTime ? Date.now() - startTime : 0;
+  const validStart = Number.isFinite(startTime) && startTime > 0;
+  const elapsed = timerState.isStudying && validStart ? Math.max(0, Date.now() - startTime) : 0;
 
-  if (elements.timerTime) elements.timerTime.textContent = formatDuration(elapsed, { clock: true });
+  if (elements.timerTime) {
+    elements.timerTime.textContent = formatDuration(elapsed, { clock: true });
+  }
 
   if (elements.statusLine) {
-    elements.statusLine.textContent = timerState.isStudying
-      ? `正在学习中，开始于 ${formatDateTime(timerState.startAt)}`
-      : "当前没有正在进行的学习计时。";
+    if (timerState.isStudying && validStart) {
+      elements.statusLine.textContent = `正在学习中，开始于 ${formatDateTime(timerState.startAt)}`;
+    } else if (timerState.isStudying) {
+      elements.statusLine.textContent = "计时状态异常：开始时间无效，请刷新或检查数据文件。";
+    } else {
+      elements.statusLine.textContent = "当前没有正在进行的学习计时。";
+    }
   }
 
   setButtonState();
@@ -156,71 +186,150 @@ async function requestJson(url, options = {}) {
   return data;
 }
 
-async function loadState() {
-  try {
-    const state = await requestJson("/api/study/state");
-    timerState.isStudying = Boolean(state.isStudying);
-    timerState.startAt = state.startAt || null;
-    timerState.note = state.note || "";
-    if (elements.activeNote) elements.activeNote.value = timerState.note;
-  } catch (error) {
-    if (elements.statusLine) elements.statusLine.textContent = "状态读取失败，请检查 Node 服务或控制台错误。";
-    showToast("计时状态读取失败");
-    console.error(error);
-  }
+function applyStudyState(state) {
+  timerState.isStudying = Boolean(state?.isStudying);
+  timerState.startAt = state?.startAt || null;
+  timerState.note = state?.note || "";
+  timerState.sessionId = state?.sessionId || null;
+  timerState.lastSavedNote = timerState.note;
+  if (elements.activeNote) elements.activeNote.value = timerState.note;
   startTicker();
 }
 
+async function loadState(options = {}) {
+  const requestId = ++timerState.stateRequestId;
+  const previousSessionId = timerState.sessionId;
+  const localNote = elements.activeNote?.value || "";
+  const hadUnsavedLocalNote = Boolean(
+    timerState.isStudying &&
+    previousSessionId &&
+    localNote !== timerState.lastSavedNote
+  );
+
+  try {
+    const state = await requestJson("/api/study/state");
+    if (requestId !== timerState.stateRequestId) return null;
+    applyStudyState(state);
+
+    if (
+      options.preserveUnsavedNote &&
+      hadUnsavedLocalNote &&
+      state?.isStudying &&
+      state?.sessionId === previousSessionId &&
+      elements.activeNote
+    ) {
+      elements.activeNote.value = localNote;
+      timerState.note = localNote;
+      scheduleActiveNoteSave();
+    }
+    return state;
+  } catch (error) {
+    if (requestId !== timerState.stateRequestId) return null;
+    if (elements.statusLine) {
+      elements.statusLine.textContent = "状态读取失败，请检查 Node 服务或控制台错误。";
+    }
+    if (!options.silent) showToast("计时状态读取失败");
+    console.error(error);
+    startTicker();
+    return null;
+  }
+}
+
 async function startStudy() {
+  if (timerState.operationBusy || timerState.isStudying) return;
+  setOperationBusy(true);
+
   try {
     const state = await requestJson("/api/study/start", {
       method: "POST",
       body: JSON.stringify({ note: elements.activeNote?.value || "" }),
     });
-    timerState.isStudying = Boolean(state.isStudying);
-    timerState.startAt = state.startAt || null;
-    timerState.note = state.note || "";
+    applyStudyState(state);
     showToast("已开始学习");
-    startTicker();
   } catch (error) {
     showToast(error.message || "开始失败");
     console.error(error);
+  } finally {
+    setOperationBusy(false);
   }
 }
 
 async function stopStudy() {
-  if (!timerState.isStudying) return;
+  if (timerState.operationBusy || !timerState.isStudying) return;
+  clearTimeout(timerState.noteSaveTimer);
+  setOperationBusy(true);
+
   try {
     await requestJson("/api/study/stop", {
       method: "POST",
-      body: JSON.stringify({ note: elements.activeNote?.value || "" }),
+      body: JSON.stringify({
+        note: elements.activeNote?.value || "",
+        sessionId: timerState.sessionId,
+      }),
     });
     timerState.isStudying = false;
     timerState.startAt = null;
     timerState.note = "";
+    timerState.sessionId = null;
+    timerState.lastSavedNote = "";
     if (elements.activeNote) elements.activeNote.value = "";
     showToast("已结束并保存");
     await refreshAll();
     startTicker();
   } catch (error) {
+    if (error.status === 400 || error.status === 409) {
+      // 另一标签页可能已经停止了计时，重新同步状态，避免本页一直停留在旧状态。
+      await loadState({ silent: true, preserveUnsavedNote: true });
+      await refreshAll();
+    }
     showToast(error.message || "保存失败");
     console.error(error);
+  } finally {
+    setOperationBusy(false);
   }
 }
 
-async function saveActiveNote() {
+function saveActiveNote(options = {}) {
+  if (!timerState.isStudying || !timerState.sessionId) return Promise.resolve(false);
+  const note = elements.activeNote?.value || "";
+  const sessionId = timerState.sessionId;
+  if (options.skipUnchanged && note === timerState.lastSavedNote) return Promise.resolve(true);
+
+  const run = async () => {
+    if (!timerState.isStudying || timerState.sessionId !== sessionId) return false;
+    try {
+      const state = await requestJson("/api/study/state", {
+        method: "PUT",
+        body: JSON.stringify({ note, sessionId }),
+      });
+      if (timerState.sessionId !== sessionId) return false;
+      timerState.note = state.note || "";
+      timerState.lastSavedNote = timerState.note;
+      if (!options.silent) showToast("备注已暂存");
+      return true;
+    } catch (error) {
+      const becameStale = error.status === 409 && (
+        !timerState.isStudying || timerState.sessionId !== sessionId
+      );
+      if (!becameStale) {
+        if (!options.silent) showToast(error.message || "暂存失败");
+        console.error(error);
+      }
+      return false;
+    }
+  };
+
+  const queued = timerState.noteSaveQueue.then(run, run);
+  timerState.noteSaveQueue = queued.catch(() => false);
+  return queued;
+}
+
+function scheduleActiveNoteSave() {
+  clearTimeout(timerState.noteSaveTimer);
   if (!timerState.isStudying) return;
-  try {
-    const state = await requestJson("/api/study/state", {
-      method: "PUT",
-      body: JSON.stringify({ note: elements.activeNote?.value || "" }),
-    });
-    timerState.note = state.note || "";
-    showToast("备注已暂存");
-  } catch (error) {
-    showToast(error.message || "暂存失败");
-    console.error(error);
-  }
+  timerState.noteSaveTimer = setTimeout(() => {
+    saveActiveNote({ silent: true, skipUnchanged: true });
+  }, 900);
 }
 
 function renderStats() {
@@ -277,8 +386,18 @@ async function loadStats() {
   renderChart();
 }
 
+function validateRecordDateRange() {
+  const from = elements.fromDate?.value;
+  const to = elements.toDate?.value;
+  if (from && to && from > to) {
+    showToast("开始日期不能晚于结束日期");
+    return false;
+  }
+  return true;
+}
+
 function recordQueryString() {
-  const params = new URLSearchParams({ limit: "80", offset: "0" });
+  const params = new URLSearchParams({ limit: "300", offset: "0" });
   const q = elements.recordSearch?.value?.trim();
   const from = elements.fromDate?.value;
   const to = elements.toDate?.value;
@@ -296,32 +415,51 @@ function renderRecords() {
     return;
   }
 
-  elements.recordList.innerHTML = timerState.records.map((record) => `
-    <article class="study-record" data-id="${escapeHtml(record.id)}">
-      <header>
-        <div>
-          <strong>${escapeHtml(formatDateTime(record.startAt))} - ${escapeHtml(formatDateTime(record.endAt))}</strong>
-          <div class="record-meta">时长：${escapeHtml(formatDuration(record.durationMs))}</div>
-        </div>
-        <div class="record-actions">
-          <button class="tiny-button" data-action="edit" type="button">编辑</button>
-          <button class="tiny-button" data-action="delete" type="button">删除</button>
-        </div>
-      </header>
-      <pre>${escapeHtml(record.note || "无备注")}</pre>
-    </article>
-  `).join("");
+  const countText = timerState.recordsTotal > timerState.records.length
+    ? `共 ${timerState.recordsTotal} 条，当前显示前 ${timerState.records.length} 条`
+    : `共 ${timerState.recordsTotal} 条`;
+
+  elements.recordList.innerHTML = `
+    <p class="result-count">${escapeHtml(countText)}</p>
+    ${timerState.records.map((record) => `
+      <article class="study-record" data-id="${escapeHtml(record.id)}">
+        <header>
+          <div>
+            <strong>${escapeHtml(formatDateTime(record.startAt))} - ${escapeHtml(formatDateTime(record.endAt))}</strong>
+            <div class="record-meta">时长：${escapeHtml(formatDuration(record.durationMs))}</div>
+          </div>
+          <div class="record-actions">
+            <button class="tiny-button" data-action="edit" type="button">编辑</button>
+            <button class="tiny-button" data-action="delete" type="button">删除</button>
+          </div>
+        </header>
+        <pre>${escapeHtml(record.note || "无备注")}</pre>
+      </article>
+    `).join("")}
+  `;
 }
 
 async function loadRecords() {
+  if (!validateRecordDateRange()) return;
+
+  const requestId = ++timerState.recordsRequestId;
+  timerState.recordsAbortController?.abort();
+  const controller = new AbortController();
+  timerState.recordsAbortController = controller;
+
   try {
-    const data = await requestJson(`/api/study/logs?${recordQueryString()}`);
+    const data = await requestJson(`/api/study/logs?${recordQueryString()}`, {
+      signal: controller.signal,
+    });
+    if (requestId !== timerState.recordsRequestId) return;
     timerState.records = Array.isArray(data.items) ? data.items : [];
+    timerState.recordsTotal = Number(data.total || 0);
+    renderRecords();
   } catch (error) {
+    if (error.name === "AbortError") return;
     showToast("学习记录读取失败");
     console.error(error);
   }
-  renderRecords();
 }
 
 function openEditRecord(id) {
@@ -350,6 +488,7 @@ async function saveEditedRecord() {
     return;
   }
 
+  if (elements.saveEdit) elements.saveEdit.disabled = true;
   try {
     await requestJson(`/api/study/logs/${encodeURIComponent(id)}`, {
       method: "PUT",
@@ -361,6 +500,8 @@ async function saveEditedRecord() {
   } catch (error) {
     showToast(error.message || "更新失败");
     console.error(error);
+  } finally {
+    if (elements.saveEdit) elements.saveEdit.disabled = false;
   }
 }
 
@@ -404,7 +545,9 @@ function renderCalendar() {
   if (!elements.calendarGrid) return;
 
   const cursor = timerState.calendarCursor;
-  if (elements.calendarTitle) elements.calendarTitle.textContent = `${cursor.getFullYear()}年${cursor.getMonth() + 1}月`;
+  if (elements.calendarTitle) {
+    elements.calendarTitle.textContent = `${cursor.getFullYear()}年${cursor.getMonth() + 1}月`;
+  }
 
   const todayKey = ymd(new Date());
   const weekHeads = ["一", "二", "三", "四", "五", "六", "日"];
@@ -458,14 +601,45 @@ async function refreshAll() {
   renderCalendar();
 }
 
+function sendNoteBeacon() {
+  if (!timerState.isStudying || !timerState.sessionId || !elements.activeNote) return;
+  const note = elements.activeNote.value || "";
+  if (note === timerState.lastSavedNote) return;
+
+  const payload = JSON.stringify({ note, sessionId: timerState.sessionId });
+  const blob = new Blob([payload], { type: "application/json; charset=utf-8" });
+  const accepted = navigator.sendBeacon?.("/api/study/state", blob);
+
+  // 某些浏览器禁用 sendBeacon 时，使用 keepalive 作为退路。
+  if (!accepted) {
+    fetch("/api/study/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
 function bindEvents() {
   elements.startButton?.addEventListener("click", startStudy);
   elements.stopButton?.addEventListener("click", stopStudy);
-  elements.saveNoteButton?.addEventListener("click", saveActiveNote);
+  elements.saveNoteButton?.addEventListener("click", () => saveActiveNote());
+  elements.activeNote?.addEventListener("input", scheduleActiveNoteSave);
+
   elements.refreshButton?.addEventListener("click", async () => {
-    await loadState();
-    await refreshAll();
-    showToast("已刷新");
+    if (timerState.operationBusy) return;
+    setOperationBusy(true);
+    try {
+      if (timerState.isStudying) {
+        await saveActiveNote({ silent: true, skipUnchanged: true });
+      }
+      await loadState({ preserveUnsavedNote: true });
+      await refreshAll();
+      showToast("已刷新");
+    } finally {
+      setOperationBusy(false);
+    }
   });
 
   [elements.recordSearch, elements.fromDate, elements.toDate].forEach((input) => {
@@ -488,12 +662,20 @@ function bindEvents() {
   elements.saveEdit?.addEventListener("click", saveEditedRecord);
 
   elements.prevMonth?.addEventListener("click", () => {
-    timerState.calendarCursor.setMonth(timerState.calendarCursor.getMonth() - 1);
+    timerState.calendarCursor = new Date(
+      timerState.calendarCursor.getFullYear(),
+      timerState.calendarCursor.getMonth() - 1,
+      1,
+    );
     renderCalendar();
   });
 
   elements.nextMonth?.addEventListener("click", () => {
-    timerState.calendarCursor.setMonth(timerState.calendarCursor.getMonth() + 1);
+    timerState.calendarCursor = new Date(
+      timerState.calendarCursor.getFullYear(),
+      timerState.calendarCursor.getMonth() + 1,
+      1,
+    );
     renderCalendar();
   });
 
@@ -502,11 +684,17 @@ function bindEvents() {
     if (button) editCalendarNote(button.dataset.date);
   });
 
-  window.addEventListener("beforeunload", () => {
-    if (!timerState.isStudying || !elements.activeNote) return;
-    const payload = JSON.stringify({ note: elements.activeNote.value || "" });
-    navigator.sendBeacon?.("/api/study/state", new Blob([payload], { type: "application/json" }));
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "hidden") {
+      sendNoteBeacon();
+      return;
+    }
+    // 从其他标签页返回时重新同步；同一会话内尚未保存的本地备注不能被旧响应覆盖。
+    await loadState({ silent: true, preserveUnsavedNote: true });
+    await refreshAll();
   });
+
+  window.addEventListener("beforeunload", sendNoteBeacon);
 }
 
 async function initTimer() {

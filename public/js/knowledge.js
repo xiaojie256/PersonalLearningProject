@@ -8,6 +8,12 @@ const state = {
   editorSelections: new WeakMap(),
   editorHistories: new WeakMap(),
   isComposing: false,
+  recordsRequestId: 0,
+  openRequestId: 0,
+  titleRequestId: 0,
+  saveInProgress: false,
+  deleteInProgress: false,
+  isDirty: false,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -77,6 +83,33 @@ function showToast(message) {
   elements.toast.classList.add("show");
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => elements.toast.classList.remove("show"), 1900);
+}
+
+function markDirty() {
+  state.isDirty = true;
+}
+
+function markClean() {
+  state.isDirty = false;
+}
+
+function confirmDiscardChanges() {
+  if (state.saveInProgress) {
+    showToast("正在保存，请等待本次保存完成");
+    return false;
+  }
+  if (!state.isDirty) return true;
+  return window.confirm("当前内容尚未保存，继续操作会丢失这些修改。是否继续？");
+}
+
+function setSaveBusy(busy) {
+  state.saveInProgress = Boolean(busy);
+  elements.saveButton.disabled = state.saveInProgress;
+}
+
+function setDeleteBusy(busy) {
+  state.deleteInProgress = Boolean(busy);
+  elements.deleteButton.disabled = state.deleteInProgress || !state.currentId;
 }
 
 function escapeHtml(text) {
@@ -468,13 +501,123 @@ function setCaretToEnd(element) {
   saveSelection(element);
 }
 
+function isHistoryIgnoredNode(node) {
+  return Boolean(
+    node?.nodeType === Node.ELEMENT_NODE &&
+    (isEditorUi(node) || isCodeExitLine(node))
+  );
+}
+
+function historyChildren(node) {
+  return Array.from(node?.childNodes || []).filter(child => !isHistoryIgnoredNode(child));
+}
+
+function historyPathForNode(editor, node) {
+  if (!editor || !node || !editor.contains(node)) return null;
+  if (node === editor) return [];
+
+  const path = [];
+  let cursor = node;
+  while (cursor && cursor !== editor) {
+    if (isHistoryIgnoredNode(cursor)) return null;
+    const parent = cursor.parentNode;
+    if (!parent) return null;
+    const index = historyChildren(parent).indexOf(cursor);
+    if (index < 0) return null;
+    path.unshift(index);
+    cursor = parent;
+  }
+  return cursor === editor ? path : null;
+}
+
+function historyNodeFromPath(editor, path) {
+  if (!editor || !Array.isArray(path)) return null;
+  let cursor = editor;
+  for (const index of path) {
+    const children = historyChildren(cursor);
+    cursor = children[index];
+    if (!cursor) return null;
+  }
+  return cursor;
+}
+
+function logicalBoundaryOffset(container, rawOffset) {
+  if (container?.nodeType === Node.TEXT_NODE) {
+    return Math.min(Math.max(rawOffset, 0), container.textContent?.length || 0);
+  }
+  const children = Array.from(container?.childNodes || []);
+  return children.slice(0, Math.max(rawOffset, 0)).filter(child => !isHistoryIgnoredNode(child)).length;
+}
+
+function rawBoundaryOffset(container, logicalOffset) {
+  if (container?.nodeType === Node.TEXT_NODE) {
+    return Math.min(Math.max(logicalOffset, 0), container.textContent?.length || 0);
+  }
+  const children = Array.from(container?.childNodes || []);
+  let visibleCount = 0;
+  for (let index = 0; index < children.length; index += 1) {
+    if (isHistoryIgnoredNode(children[index])) continue;
+    if (visibleCount === logicalOffset) return index;
+    visibleCount += 1;
+  }
+  return children.length;
+}
+
+function captureSelectionBookmark(editor) {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!isRangeInsideEditor(range, editor)) return null;
+
+  const startPath = historyPathForNode(editor, range.startContainer);
+  const endPath = historyPathForNode(editor, range.endContainer);
+  if (!startPath || !endPath) return null;
+
+  return {
+    startPath,
+    startOffset: logicalBoundaryOffset(range.startContainer, range.startOffset),
+    endPath,
+    endOffset: logicalBoundaryOffset(range.endContainer, range.endOffset),
+  };
+}
+
+function restoreSelectionBookmark(editor, bookmark) {
+  if (!bookmark) return false;
+  const startNode = historyNodeFromPath(editor, bookmark.startPath);
+  const endNode = historyNodeFromPath(editor, bookmark.endPath);
+  if (!startNode || !endNode) return false;
+
+  try {
+    const range = document.createRange();
+    range.setStart(startNode, rawBoundaryOffset(startNode, bookmark.startOffset));
+    range.setEnd(endNode, rawBoundaryOffset(endNode, bookmark.endOffset));
+    const selection = window.getSelection();
+    editor.focus();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    saveSelection(editor);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function makeHistoryEntry(editor) {
+  return {
+    html: getEditorSnapshot(editor),
+    selection: captureSelectionBookmark(editor),
+  };
+}
+
 function initEditorHistory(editor) {
   if (!editor) return;
-  const html = getEditorSnapshot(editor);
   state.editorHistories.set(editor, {
-    undo: [html],
+    undo: [makeHistoryEntry(editor)],
     redo: [],
     restoring: false,
+    lastPushAt: 0,
+    lastInputType: "",
+    coalesceStartedAt: 0,
   });
 }
 
@@ -483,26 +626,49 @@ function getEditorHistory(editor) {
   return state.editorHistories.get(editor);
 }
 
-function pushEditorHistory(editor) {
+function pushEditorHistory(editor, options = {}) {
   const history = getEditorHistory(editor);
   if (!history || history.restoring) return;
-  const html = getEditorSnapshot(editor);
-  if (history.undo[history.undo.length - 1] === html) return;
-  history.undo.push(html);
+
+  const entry = makeHistoryEntry(editor);
+  const last = history.undo[history.undo.length - 1];
+  if (last?.html === entry.html) {
+    last.selection = entry.selection;
+    return;
+  }
+
+  const now = Date.now();
+  const shouldCoalesce = Boolean(
+    options.coalesce &&
+    history.undo.length > 1 &&
+    now - history.lastPushAt < 700 &&
+    now - history.coalesceStartedAt < 2500 &&
+    history.lastInputType === (options.inputType || "")
+  );
+
+  if (shouldCoalesce) {
+    history.undo[history.undo.length - 1] = entry;
+  } else {
+    history.undo.push(entry);
+    history.coalesceStartedAt = now;
+  }
+
   if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
   history.redo = [];
+  history.lastPushAt = now;
+  history.lastInputType = options.inputType || "";
 }
 
 function flushEditorHistory(editor) {
   pushEditorHistory(editor);
 }
 
-function restoreEditorHtml(editor, html) {
+function restoreEditorHtml(editor, entry) {
   const history = getEditorHistory(editor);
   history.restoring = true;
-  editor.innerHTML = sanitizeRichHtml(html);
+  editor.innerHTML = sanitizeRichHtml(entry?.html || "");
   refreshEditorUi(editor);
-  setCaretToEnd(editor);
+  if (!restoreSelectionBookmark(editor, entry?.selection)) setCaretToEnd(editor);
   history.restoring = false;
 }
 
@@ -510,10 +676,13 @@ function undoEditor(editor) {
   const history = getEditorHistory(editor);
   if (!history) return;
 
-  const currentHtml = getEditorSnapshot(editor);
-  if (history.undo[history.undo.length - 1] !== currentHtml) {
-    history.undo.push(currentHtml);
+  const current = makeHistoryEntry(editor);
+  const last = history.undo[history.undo.length - 1];
+  if (last?.html !== current.html) {
+    history.undo.push(current);
     if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
+  } else if (last) {
+    last.selection = current.selection;
   }
 
   if (history.undo.length <= 1) {
@@ -521,9 +690,12 @@ function undoEditor(editor) {
     return;
   }
 
-  const current = history.undo.pop();
-  history.redo.push(current);
+  history.redo.push(history.undo.pop());
+  history.lastPushAt = 0;
+  history.lastInputType = "";
+  history.coalesceStartedAt = 0;
   restoreEditorHtml(editor, history.undo[history.undo.length - 1]);
+  markDirty();
 }
 
 function redoEditor(editor) {
@@ -538,7 +710,11 @@ function redoEditor(editor) {
   const next = history.redo.pop();
   history.undo.push(next);
   if (history.undo.length > MAX_HISTORY_STEPS) history.undo.shift();
+  history.lastPushAt = 0;
+  history.lastInputType = "";
+  history.coalesceStartedAt = 0;
   restoreEditorHtml(editor, next);
+  markDirty();
 }
 
 function isRangeInsideEditor(range, editor) {
@@ -681,6 +857,7 @@ function setEditor(record) {
   initEditorHistory(elements.answerEditor);
   setTitleHint("");
   scheduleTitleCheck(0);
+  markClean();
 }
 
 function restoreSelectValue(select, value) {
@@ -725,32 +902,52 @@ function renderRecordList(records, total) {
 }
 
 async function loadRecords() {
+  const requestId = ++state.recordsRequestId;
   const params = new URLSearchParams({
     q: elements.searchInput.value.trim(),
     category: elements.categoryFilter.value,
     tag: elements.tagFilter.value,
-    limit: "80",
+    limit: "200",
     offset: "0",
   });
 
-  const response = await fetch(`/api/knowledge?${params.toString()}`);
-  if (!response.ok) {
-    showToast("记录列表读取失败");
-    return;
-  }
+  try {
+    const response = await fetch(`/api/knowledge?${params.toString()}`);
+    if (requestId !== state.recordsRequestId) return;
+    if (!response.ok) {
+      showToast("记录列表读取失败");
+      return;
+    }
 
-  const data = await response.json();
-  state.records = data.items || [];
-  renderFilters(data.categories || [], data.tags || []);
-  renderRecordList(state.records, data.total || 0);
+    const data = await response.json();
+    if (requestId !== state.recordsRequestId) return;
+    state.records = Array.isArray(data.items) ? data.items : [];
+    renderFilters(data.categories || [], data.tags || []);
+    renderRecordList(state.records, Number(data.total) || 0);
+  } catch (error) {
+    if (requestId !== state.recordsRequestId) return;
+    console.error(error);
+    showToast("记录列表读取失败，请检查服务是否仍在运行");
+  }
 }
 
-async function openRecord(id) {
-  const response = await fetch(`/api/knowledge/${encodeURIComponent(id)}`);
-  if (!response.ok) { showToast("读取失败"); return; }
-  const record = await response.json();
-  setEditor(record);
-  await loadRecords();
+async function openRecord(id, options = {}) {
+  if (!options.force && !confirmDiscardChanges()) return;
+  const requestId = ++state.openRequestId;
+
+  try {
+    const response = await fetch(`/api/knowledge/${encodeURIComponent(id)}`);
+    if (requestId !== state.openRequestId) return;
+    if (!response.ok) { showToast("读取失败"); return; }
+    const record = await response.json();
+    if (requestId !== state.openRequestId) return;
+    setEditor(record);
+    await loadRecords();
+  } catch (error) {
+    if (requestId !== state.openRequestId) return;
+    console.error(error);
+    showToast("读取失败，请检查服务是否仍在运行");
+  }
 }
 
 async function checkDuplicateTitle(title = elements.titleInput.value) {
@@ -766,18 +963,28 @@ async function checkDuplicateTitle(title = elements.titleInput.value) {
 }
 
 async function refreshTitleHint() {
+  const requestId = ++state.titleRequestId;
   const title = elements.titleInput.value.trim();
+  const currentId = state.currentId;
   if (!title) {
     setTitleHint("");
     return;
   }
 
-  const localDuplicate = state.records.find(record => record.id !== state.currentId && normalizeTitleKey(record.title) === normalizeTitleKey(title));
+  const localDuplicate = state.records.find(record => record.id !== currentId && normalizeTitleKey(record.title) === normalizeTitleKey(title));
   if (localDuplicate) setTitleHint(`标题可能重复：${localDuplicate.title}`, "warning");
 
-  const result = await checkDuplicateTitle(title);
-  if (result.duplicate) setTitleHint(`标题已存在：${result.record.title}`, "warning");
-  else if (!result.error) setTitleHint("标题可用", "ok");
+  try {
+    const result = await checkDuplicateTitle(title);
+    if (requestId !== state.titleRequestId) return;
+    if (elements.titleInput.value.trim() !== title || state.currentId !== currentId) return;
+    if (result.duplicate) setTitleHint(`标题已存在：${result.record.title}`, "warning");
+    else if (!result.error) setTitleHint("标题可用", "ok");
+  } catch (error) {
+    if (requestId !== state.titleRequestId) return;
+    console.error(error);
+    setTitleHint("暂时无法检查重名", "warning");
+  }
 }
 
 function scheduleTitleCheck(delay = 260) {
@@ -796,6 +1003,16 @@ function buildPayload(allowDuplicateTitle = false) {
   };
 }
 
+function payloadFingerprint(payload) {
+  return JSON.stringify({
+    title: payload.title,
+    category: payload.category,
+    tags: payload.tags,
+    questionHtml: payload.questionHtml,
+    answerHtml: payload.answerHtml,
+  });
+}
+
 async function requestSave(payload) {
   const url = state.currentId ? `/api/knowledge/${encodeURIComponent(state.currentId)}` : "/api/knowledge";
   const method = state.currentId ? "PUT" : "POST";
@@ -807,54 +1024,90 @@ async function requestSave(payload) {
 }
 
 async function saveRecord(options = {}) {
-  let payload = buildPayload(Boolean(options.allowDuplicateTitle));
+  if (state.saveInProgress) return;
+  setSaveBusy(true);
 
-  if (!payload.questionHtml && !payload.answerHtml && !payload.title) {
-    showToast("请先输入内容");
-    return;
-  }
+  try {
+    let payload = buildPayload(Boolean(options.allowDuplicateTitle));
 
-  if (payload.title && !payload.allowDuplicateTitle) {
-    const result = await checkDuplicateTitle(payload.title);
-    if (result.duplicate) {
-      setTitleHint(`标题已存在：${result.record.title}`, "warning");
-      const confirmed = window.confirm(`已经存在同名标题：${result.record.title}\n\n继续保存会产生同名记录。是否仍然保存？`);
+    if (!payload.questionHtml && !payload.answerHtml && !payload.title) {
+      showToast("请先输入内容");
+      return;
+    }
+
+    if (payload.title && !payload.allowDuplicateTitle) {
+      const result = await checkDuplicateTitle(payload.title);
+      if (result.duplicate) {
+        setTitleHint(`标题已存在：${result.record.title}`, "warning");
+        const confirmed = window.confirm(`已经存在同名标题：${result.record.title}\n\n继续保存会产生同名记录。是否仍然保存？`);
+        if (!confirmed) return;
+        payload = buildPayload(true);
+      }
+    }
+
+    let submittedFingerprint = payloadFingerprint(payload);
+    let response = await requestSave(payload);
+    if (response.status === 409) {
+      const data = await response.json().catch(() => ({}));
+      const confirmed = window.confirm(`${data.message || "标题已重复。"}\n\n是否仍然保存？`);
       if (!confirmed) return;
       payload = buildPayload(true);
+      submittedFingerprint = payloadFingerprint(payload);
+      response = await requestSave(payload);
     }
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      showToast(data.message || "保存失败");
+      return;
+    }
+
+    const result = await response.json();
+    state.currentId = result.id;
+    elements.editorTitle.textContent = "编辑记录";
+    elements.deleteButton.disabled = false;
+
+    const changedDuringSave = payloadFingerprint(buildPayload(false)) !== submittedFingerprint;
+    if (changedDuringSave) {
+      state.isDirty = true;
+      showToast("已保存；保存期间的新修改尚未保存");
+      await loadRecords();
+    } else {
+      markClean();
+      showToast("已保存到本地 HTML 文件");
+      await openRecord(result.id, { force: true });
+    }
+  } catch (error) {
+    console.error(error);
+    showToast("保存失败，请检查服务是否仍在运行");
+  } finally {
+    setSaveBusy(false);
   }
-
-  const response = await requestSave(payload);
-
-  if (response.status === 409) {
-    const data = await response.json().catch(() => ({}));
-    const confirmed = window.confirm(`${data.message || "标题已重复。"}\n\n是否仍然保存？`);
-    if (!confirmed) return;
-    return saveRecord({ allowDuplicateTitle: true });
-  }
-
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    showToast(data.message || "保存失败");
-    return;
-  }
-
-  const result = await response.json();
-  state.currentId = result.id;
-  showToast("已保存到本地 HTML 文件");
-  await openRecord(result.id);
 }
 
 async function deleteRecord() {
-  if (!state.currentId) return;
+  if (!state.currentId || state.deleteInProgress || state.saveInProgress) return;
   const confirmed = confirm("确定删除这条记录吗？对应的 question.html 和 answer.html 也会删除。");
   if (!confirmed) return;
 
-  const response = await fetch(`/api/knowledge/${encodeURIComponent(state.currentId)}`, { method: "DELETE" });
-  if (!response.ok) { showToast("删除失败"); return; }
-  showToast("已删除");
-  setEditor(null);
-  await loadRecords();
+  const deletingId = state.currentId;
+  setDeleteBusy(true);
+  try {
+    const response = await fetch(`/api/knowledge/${encodeURIComponent(deletingId)}`, { method: "DELETE" });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      showToast(data.message || "删除失败");
+      return;
+    }
+    showToast("已删除");
+    setEditor(null);
+    await loadRecords();
+  } catch (error) {
+    console.error(error);
+    showToast("删除失败，请检查服务是否仍在运行");
+  } finally {
+    setDeleteBusy(false);
+  }
 }
 
 function getSelectionRangeInEditor(editor, options = {}) {
@@ -949,6 +1202,7 @@ function afterMutation(editor, inserted = [], options = {}) {
     setCaretInsideNodeEnd(editor, exitLine || inserted[inserted.length - 1]);
   }
   else if (inserted.length) setSelectionAfterNode(editor, inserted[inserted.length - 1]);
+  markDirty();
   pushEditorHistory(editor);
 }
 
@@ -1052,6 +1306,7 @@ function replaceSelectionPreciselyWithHtml(target, html, options = {}) {
     saveSelection(target);
   }
 
+  markDirty();
   pushEditorHistory(target);
   return inserted;
 }
@@ -1243,6 +1498,7 @@ function insertInlineCode(target) {
     repairContainer(target);
     refreshEditorUi(target);
     setSelectionAfterNode(target, caretTarget);
+    markDirty();
     pushEditorHistory(target);
     showToast("已取消行内代码");
     return;
@@ -1318,6 +1574,7 @@ function removeEmptyCodeBlock(target, pre) {
   repairContainer(target);
   refreshEditorUi(target);
   setCaretInsideNodeEnd(target, p);
+  markDirty();
   pushEditorHistory(target);
   showToast("已移除空代码块");
   return true;
@@ -1451,6 +1708,7 @@ function adjustIndent(target, delta) {
     repairContainer(target);
     refreshEditorUi(target);
     setCaretInsideNodeEnd(target, block);
+    markDirty();
     pushEditorHistory(target);
     return;
   }
@@ -1473,6 +1731,7 @@ function adjustIndent(target, delta) {
     repairContainer(target);
     refreshEditorUi(target);
     setSelectionAroundNodes(target, blocks);
+    markDirty();
     pushEditorHistory(target);
     return;
   }
@@ -1517,6 +1776,7 @@ function runCommand(button) {
       repairContainer(target);
       refreshEditorUi(target);
       saveSelection(target);
+      markDirty();
       pushEditorHistory(target);
     });
   } catch (error) {
@@ -1566,12 +1826,16 @@ function bindEditor(editor) {
   editor.addEventListener("compositionend", () => {
     state.isComposing = false;
     saveSelection(editor);
-    pushEditorHistory(editor);
+    markDirty();
+    pushEditorHistory(editor, { coalesce: true, inputType: "composition" });
   });
-  editor.addEventListener("input", () => {
+  editor.addEventListener("input", (event) => {
     saveSelection(editor);
     showFocusToolbar(editor);
-    if (!state.isComposing) pushEditorHistory(editor);
+    markDirty();
+    if (!state.isComposing) {
+      pushEditorHistory(editor, { coalesce: true, inputType: event.inputType || "input" });
+    }
   });
   editor.addEventListener("paste", handlePaste);
 }
@@ -1626,7 +1890,9 @@ function handleEditorBlankClick(editor, event) {
 function bindEvents() {
   renderFocusToolbar();
 
-  elements.newButton.addEventListener("click", () => setEditor(null));
+  elements.newButton.addEventListener("click", () => {
+    if (confirmDiscardChanges()) setEditor(null);
+  });
   elements.saveButton.addEventListener("click", () => saveRecord());
   elements.deleteButton.addEventListener("click", deleteRecord);
 
@@ -1643,8 +1909,13 @@ function bindEvents() {
     input.addEventListener("change", loadRecords);
   });
 
-  elements.titleInput.addEventListener("input", () => scheduleTitleCheck());
+  elements.titleInput.addEventListener("input", () => {
+    markDirty();
+    scheduleTitleCheck();
+  });
   elements.titleInput.addEventListener("blur", () => scheduleTitleCheck(0));
+  elements.categoryInput.addEventListener("input", markDirty);
+  elements.tagsInput.addEventListener("input", markDirty);
 
   document.querySelectorAll(".toolbar button").forEach((button) => {
     button.addEventListener("mousedown", (event) => {
@@ -1697,6 +1968,11 @@ function bindEvents() {
   });
   window.addEventListener("resize", scheduleFocusToolbarPosition);
   window.addEventListener("scroll", scheduleFocusToolbarPosition, true);
+  window.addEventListener("beforeunload", (event) => {
+    if (!state.isDirty) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
   [elements.questionEditor, elements.answerEditor].forEach(bindEditor);
 }
 

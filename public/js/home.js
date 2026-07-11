@@ -12,8 +12,15 @@ function escapeHtml(value) {
 function safeUrl(value) {
   const url = String(value || "").trim();
   if (!url) return "#";
-  if (/^javascript:/i.test(url)) return "#";
-  return url;
+
+  try {
+    const parsed = new URL(url, "http://local.invalid/");
+    if (["http:", "https:", "mailto:"].includes(parsed.protocol)) return url;
+  } catch (error) {
+    // 非法 URL 统一退回不可跳转占位符。
+  }
+
+  return "#";
 }
 
 function accentClass(accent) {
@@ -24,22 +31,26 @@ function accentClass(accent) {
 function renderShortcuts(shortcuts) {
   if (!shortcutGrid) return;
 
-  if (!Array.isArray(shortcuts) || !shortcuts.length) {
+  const items = Array.isArray(shortcuts)
+    ? shortcuts.filter(item => item && typeof item === "object")
+    : [];
+
+  if (!items.length) {
     shortcutGrid.innerHTML =
       '<p class="empty-state">还没有快捷入口。请编辑 data/shortcuts.json 添加 URL。</p>';
     return;
   }
 
-  shortcutGrid.innerHTML = shortcuts
+  shortcutGrid.innerHTML = items
     .map(
       (item) => `
-    <a class="shortcut-card ${accentClass(item.accent)}" href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
-      <span class="card-orb"></span>
-      <strong>${escapeHtml(item.title || "未命名入口")}</strong>
-      <span>${escapeHtml(item.description || "")}</span>
-      <em>新标签页打开 ↗</em>
-    </a>
-  `,
+        <a class="shortcut-card ${accentClass(item.accent)}" href="${escapeHtml(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">
+          <span class="card-orb"></span>
+          <strong>${escapeHtml(item.title || "未命名入口")}</strong>
+          <span>${escapeHtml(item.description || "")}</span>
+          <em>新标签页打开 ↗</em>
+        </a>
+      `,
     )
     .join("");
 }
